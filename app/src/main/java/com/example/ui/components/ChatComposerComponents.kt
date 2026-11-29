@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -294,48 +295,59 @@ fun ContextWindowGaugePill(
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticColors.current
+    val reducedMotion = rememberPrefersReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
     val safeMax = maxTokens.coerceAtLeast(1)
     val fraction = (usedTokens.toFloat() / safeMax.toFloat()).coerceIn(0f, 1f)
     val pct = (fraction * 100f).toInt()
-    val dotColor = when {
+    val targetDotColor = when {
         fraction >= 0.90f -> MaterialTheme.colorScheme.error
         fraction >= 0.75f -> MaterialTheme.colorScheme.tertiary
         else -> semantic.liveEmerald
     }
+    val dotColor by animateColorAsState(
+        targetValue = targetDotColor,
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
+        label = "ctxDotColor"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (fraction >= 0.75f) dotColor.copy(alpha = 0.50f)
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
+        label = "ctxBorderColor"
+    )
 
     Surface(
         onClick = onClick,
         enabled = canTrim || fraction >= 0.75f,
-        shape = RoundedCornerShape(18.dp),
-        color = semantic.floatingSurface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (fraction >= 0.75f) dotColor.copy(alpha = 0.55f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
-        ),
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        border = BorderStroke(width = 1.dp, color = borderColor),
         modifier = modifier
-            .defaultMinSize(minHeight = 36.dp)
+            .defaultMinSize(minHeight = 30.dp)
+            .pressScale(interactionSource, enabled = canTrim || fraction >= 0.75f, pressedScale = 0.95f)
             .testTag("context_window_gauge_pill")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(5.dp)
                     .clip(CircleShape)
                     .background(dotColor)
             )
             Text(
-                text = "CTX $pct% ($usedTokens/$safeMax)",
+                text = "CTX $pct% · $usedTokens/$safeMax",
                 style = MaterialTheme.typography.labelSmall.tabular(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (canTrim && fraction >= 0.75f) {
                 Text(
-                    text = "• Trim",
+                    text = "Trim",
                     style = MaterialTheme.typography.labelSmall,
                     color = dotColor,
                     fontWeight = FontWeight.SemiBold
@@ -429,12 +441,16 @@ fun CitationsChipRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         citations.forEachIndexed { idx, cit ->
+            val chipInteraction = remember(cit.documentId, idx) { MutableInteractionSource() }
             Surface(
                 onClick = { onInspectCitation(cit) },
+                interactionSource = chipInteraction,
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.testTag("citation_chip_$idx")
+                modifier = Modifier
+                    .pressScale(chipInteraction, pressedScale = 0.96f)
+                    .testTag("citation_chip_$idx")
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),

@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onPlaced
@@ -48,8 +52,76 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 /**
+ * Adaptive Material You vector brand mark for LocalMind (matching ic_launcher_monochrome).
+ * Dynamically adapts its ring, spark, and core colors from MaterialTheme.colorScheme so it
+ * stays harmonious across Daylight, Obsidian, and Material You dynamic color palettes.
+ */
+@Composable
+fun LocalMindLogoMark(
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    symbolColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    accentColor: Color = MaterialTheme.colorScheme.secondary,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+) {
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.size(size)
+    ) {
+        Canvas(modifier = Modifier.padding(size * 0.16f)) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w / 2f
+            val cy = h / 2f
+            val r = minOf(w, h) * 0.44f
+
+            // Outer containment ring
+            drawCircle(
+                color = symbolColor.copy(alpha = 0.85f),
+                radius = r,
+                center = Offset(cx, cy),
+                style = Stroke(width = minOf(w, h) * 0.085f)
+            )
+
+            // Diagonal neural filaments
+            val d1 = r * 0.56f
+            val d2 = r * 0.34f
+            val filamentStroke = minOf(w, h) * 0.055f
+            val filamentColor = symbolColor.copy(alpha = 0.45f)
+            drawLine(filamentColor, Offset(cx - d1, cy - d1), Offset(cx - d2, cy - d2), filamentStroke, StrokeCap.Round)
+            drawLine(filamentColor, Offset(cx + d1, cy - d1), Offset(cx + d2, cy - d2), filamentStroke, StrokeCap.Round)
+            drawLine(filamentColor, Offset(cx - d1, cy + d1), Offset(cx - d2, cy + d2), filamentStroke, StrokeCap.Round)
+            drawLine(filamentColor, Offset(cx + d1, cy + d1), Offset(cx + d2, cy + d2), filamentStroke, StrokeCap.Round)
+
+            // 4-point neural prism spark
+            val outer = r * 0.70f
+            val ctrl = r * 0.10f
+            val sparkPath = Path().apply {
+                moveTo(cx, cy - outer)
+                cubicTo(cx + ctrl, cy - ctrl * 3.1f, cx + ctrl * 3.1f, cy - ctrl, cx + outer, cy)
+                cubicTo(cx + ctrl * 3.1f, cy + ctrl, cx + ctrl, cy + ctrl * 3.1f, cx, cy + outer)
+                cubicTo(cx - ctrl, cy + ctrl * 3.1f, cx - ctrl * 3.1f, cy + ctrl, cx - outer, cy)
+                cubicTo(cx - ctrl * 3.1f, cy - ctrl, cx - ctrl, cy - ctrl * 3.1f, cx, cy - outer)
+                close()
+            }
+            drawPath(path = sparkPath, color = symbolColor)
+
+            // Surgical accent center node
+            drawCircle(
+                color = accentColor,
+                radius = r * 0.16f,
+                center = Offset(cx, cy)
+            )
+        }
+    }
+}
+
+/**
  * Floating circular icon button modeled after Cursor iOS's top bar controls (<, X, +, ...).
- * Guaranteed 48.dp touch target, crisp hairline border, and subtle floating elevation.
+ * Guaranteed 48.dp touch target, crisp hairline border, smooth color transitions, and tactile spring press.
  */
 @Composable
 fun FloatingCircleButton(
@@ -62,29 +134,41 @@ fun FloatingCircleButton(
     containerColor: Color = LocalSemanticColors.current.floatingSurface,
     iconSize: Dp = 20.dp
 ) {
+    val reducedMotion = rememberPrefersReducedMotion()
     val interactionSource = remember { MutableInteractionSource() }
+    val animContainer by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong),
+        label = "circleContainerColor"
+    )
+    val animTint by animateColorAsState(
+        targetValue = if (enabled) tint else tint.copy(alpha = 0.38f),
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong),
+        label = "circleIconTint"
+    )
+
     Surface(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
         shape = CircleShape,
-        color = containerColor,
-        shadowElevation = if (LocalSemanticColors.current.isDark) 2.dp else 6.dp,
+        color = animContainer,
+        shadowElevation = if (LocalSemanticColors.current.isDark) 2.dp else 5.dp,
         tonalElevation = 0.dp,
         border = BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.82f)
         ),
         modifier = modifier
-            .size(48.dp)
+            .size(46.dp)
             .minimumInteractiveComponentSize()
-            .pressScale(interactionSource, enabled = enabled, pressedScale = 0.92f)
+            .pressScale(interactionSource, enabled = enabled, pressedScale = 0.91f)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = if (enabled) tint else tint.copy(alpha = 0.38f),
+                tint = animTint,
                 modifier = Modifier.size(iconSize)
             )
         }
@@ -92,8 +176,7 @@ fun FloatingCircleButton(
 }
 
 /**
- * Floating capsule pill modeled after Cursor iOS's floating action pills ("Archived", "View PR", "Mark Ready", "Save").
- * Guaranteed >= 48.dp interactive touch height when clickable.
+ * Floating capsule pill with smooth animated surface/content/border transitions and organic press physics.
  */
 @Composable
 fun FloatingPillButton(
@@ -106,21 +189,38 @@ fun FloatingPillButton(
     shadowElevation: Dp = if (LocalSemanticColors.current.isDark) 2.dp else 5.dp,
     content: @Composable RowScope.() -> Unit
 ) {
+    val reducedMotion = rememberPrefersReducedMotion()
     val interactionSource = remember { MutableInteractionSource() }
+    val animContainer by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "pillContainerColor"
+    )
+    val animContent by animateColorAsState(
+        targetValue = contentColor,
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "pillContentColor"
+    )
+    val animBorder by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "pillBorderColor"
+    )
+
     Surface(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(24.dp),
-        color = containerColor,
-        contentColor = contentColor,
+        color = animContainer,
+        contentColor = animContent,
         shadowElevation = shadowElevation,
         tonalElevation = 0.dp,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(1.dp, animBorder),
         modifier = modifier
             .defaultMinSize(minHeight = 44.dp)
             .minimumInteractiveComponentSize()
-            .pressScale(interactionSource, enabled = enabled, pressedScale = 0.96f)
+            .pressScale(interactionSource, enabled = enabled, pressedScale = 0.95f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -244,7 +344,7 @@ fun SegmentedPillSwitcher(
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             color = textColor,
                             maxLines = 1,
                             modifier = Modifier.padding(
@@ -258,4 +358,3 @@ fun SegmentedPillSwitcher(
         }
     }
 }
-

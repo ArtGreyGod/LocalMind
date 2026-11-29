@@ -3,9 +3,11 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,7 +16,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -98,13 +103,17 @@ import com.example.ui.components.FloatingCircleButton
 import com.example.ui.components.FloatingPillButton
 import com.example.ui.components.HubDiscoverColumn
 import com.example.ui.components.LocalMindIcons
+import com.example.ui.components.LocalMindLogoMark
 import com.example.ui.components.SegmentedPillSwitcher
 import com.example.ui.components.WrapFlowRow
+import com.example.ui.theme.LocalMindTypography
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.rememberPrefersReducedMotion
+import com.example.ui.theme.staggeredEntrance
 import com.example.ui.theme.tabular
+import androidx.compose.ui.unit.sp
 import com.example.ui.viewmodel.HubBrowserState
 import com.example.ui.viewmodel.PendingPreflightWarning
 import kotlinx.coroutines.launch
@@ -416,8 +425,8 @@ fun ModelManagerScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Installed",
-                                            style = MaterialTheme.typography.titleSmall,
+                                            text = "INSTALLED",
+                                            style = LocalMindTypography.sectionEyebrow,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
@@ -784,34 +793,26 @@ private fun EmptyVaultSection(onImportClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 32.dp),
+            .padding(vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Icon(
-                imageVector = LocalMindIcons.FolderOpen,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(18.dp)
-                    .size(28.dp)
-            )
-        }
+        LocalMindLogoMark(
+            size = 56.dp,
+            modifier = Modifier.staggeredEntrance(stepIndex = 0)
+        )
         Text(
             text = "No Local Models",
-            style = MaterialTheme.typography.titleLarge,
-            textAlign = TextAlign.Center
+            style = LocalMindTypography.editorialHero.copy(fontSize = 27.sp, lineHeight = 33.sp),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.staggeredEntrance(stepIndex = 1)
         )
         Text(
             text = "Import a .gguf, .litertlm, or .tflite file from storage. Pair an mmproj projector on GGUF models for offline Vision-Language.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.staggeredEntrance(stepIndex = 2)
         )
         Spacer(modifier = Modifier.height(4.dp))
         FloatingPillButton(
@@ -819,7 +820,9 @@ private fun EmptyVaultSection(onImportClick: () -> Unit) {
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
             borderColor = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.testTag("empty_import_button")
+            modifier = Modifier
+                .staggeredEntrance(stepIndex = 3)
+                .testTag("empty_import_button")
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Text(
@@ -874,18 +877,18 @@ private fun ModelWorkspaceRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Minimalist status dot (like Screenshot 1's leading indicator)
+            // Minimalist status dot with smooth color transition
+            val dotColor by animateColorAsState(
+                targetValue = if (isLoaded || isLoading) semantic.liveEmerald else MaterialTheme.colorScheme.outline,
+                animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
+                label = "modelDotColor"
+            )
             Box(
                 modifier = Modifier
                     .size(9.dp)
                     .graphicsLayer { alpha = pulseAlpha }
                     .clip(CircleShape)
-                    .background(
-                        when {
-                            isLoaded || isLoading -> semantic.liveEmerald
-                            else -> MaterialTheme.colorScheme.outline
-                        }
-                    )
+                    .background(dotColor)
             )
 
             Column(
@@ -925,61 +928,82 @@ private fun ModelWorkspaceRow(
                 }
             }
 
-            if (isLoading) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.defaultMinSize(minHeight = 40.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Text("Loading", style = MaterialTheme.typography.labelMedium)
+            val buttonState = when {
+                isLoading -> 0
+                isLoaded -> 1
+                else -> 2
+            }
+            AnimatedContent(
+                targetState = buttonState,
+                transitionSpec = {
+                    if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+                    else (fadeIn(tween(MotionTokens.DurationQuickMs)) + scaleIn(initialScale = 0.92f, animationSpec = MotionTokens.tactileSpring())) togetherWith
+                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.92f))
+                },
+                label = "modelLoadActionMorph"
+            ) { state ->
+                when (state) {
+                    0 -> {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text("Loading", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
-                }
-            } else if (isLoaded) {
-                Surface(
-                    onClick = onUnloadClick,
-                    interactionSource = loadInteraction,
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .pressScale(loadInteraction)
-                        .testTag("unload_model_${entry.id}")
-                ) {
-                    Text(
-                        text = stringResource(R.string.btn_unload_model),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-                    )
-                }
-            } else {
-                Surface(
-                    onClick = onLoadClick,
-                    interactionSource = loadInteraction,
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .pressScale(loadInteraction)
-                        .testTag("load_model_${entry.id}")
-                ) {
-                    Text(
-                        text = stringResource(R.string.btn_load_model),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                    )
+
+                    1 -> {
+                        Surface(
+                            onClick = onUnloadClick,
+                            interactionSource = loadInteraction,
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .pressScale(loadInteraction)
+                                .testTag("unload_model_${entry.id}")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.btn_unload_model),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Surface(
+                            onClick = onLoadClick,
+                            interactionSource = loadInteraction,
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .pressScale(loadInteraction)
+                                .testTag("load_model_${entry.id}")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.btn_load_model),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

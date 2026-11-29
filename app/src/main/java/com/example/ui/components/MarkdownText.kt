@@ -55,6 +55,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.NewsreaderFontFamily
 import com.example.ui.theme.pressScale
 import kotlinx.coroutines.delay
 
@@ -293,11 +294,18 @@ private fun MarkdownBlocksColumn(
                 when (block) {
                     is MarkdownBlock.Heading -> {
                         val headingStyle = when (block.level) {
-                            1 -> MaterialTheme.typography.titleLarge
-                            2 -> MaterialTheme.typography.titleMedium
-                            3 -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                            else -> style.copy(fontWeight = FontWeight.SemiBold)
+                            1 -> MaterialTheme.typography.headlineSmall
+                            2 -> MaterialTheme.typography.titleLarge
+                            3 -> MaterialTheme.typography.titleMedium
+                            else -> MaterialTheme.typography.titleSmall
                         }
+                        val topPad = if (index > 0) {
+                            when (block.level) {
+                                1 -> 8.dp
+                                2 -> 6.dp
+                                else -> 4.dp
+                            }
+                        } else 0.dp
                         // Cache annotation per unchanged block text: during token streaming
                         // every stable prefix block skips regex re-annotation entirely.
                         val annotated = remember(block.text, appendCursor) {
@@ -310,7 +318,8 @@ private fun MarkdownBlocksColumn(
                         Text(
                             text = annotated,
                             style = headingStyle,
-                            color = color
+                            color = color,
+                            modifier = Modifier.padding(top = topPad)
                         )
                     }
 
@@ -367,7 +376,10 @@ private fun MarkdownBlocksColumn(
                                 }
                                 Text(
                                     text = annotated,
-                                    style = style.copy(fontStyle = FontStyle.Italic),
+                                    style = style.copy(
+                                        fontFamily = NewsreaderFontFamily,
+                                        fontStyle = FontStyle.Italic
+                                    ),
                                     color = color.copy(alpha = 0.9f)
                                 )
                             }

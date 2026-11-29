@@ -11,6 +11,8 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
@@ -73,6 +75,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.storage.AppThemeMode
 import com.example.ui.components.LocalMindIcons
+import com.example.ui.components.LocalMindLogoMark
 import com.example.ui.components.TelemetryAndTuningSheet
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ModelManagerScreen
@@ -230,13 +233,10 @@ private fun LockScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = LocalMindIcons.ChatBubble,
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        LocalMindLogoMark(
+            size = 64.dp
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
         Text(
             text = stringResource(R.string.lock_screen_title),
             style = MaterialTheme.typography.headlineSmall,
@@ -498,8 +498,12 @@ fun LocalMindRootScreen(
                                 val delta = targetState.destination.spatialOrder() - initialState.destination.spatialOrder()
                                 val dir = if (delta >= 0) 1 else -1
                                 slideInHorizontally(animationSpec = MotionTokens.pageSpring()) { fullWidth ->
-                                    (fullWidth * 0.22f * dir).roundToInt()
-                                } + fadeIn(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong))
+                                    (fullWidth * 0.18f * dir).roundToInt()
+                                } + fadeIn(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong)) +
+                                    scaleIn(
+                                        initialScale = 0.975f,
+                                        animationSpec = tween(MotionTokens.DurationPanelMs, easing = MotionTokens.EaseOutStrong)
+                                    )
                             }
                         },
                         exitTransition = {
@@ -509,8 +513,12 @@ fun LocalMindRootScreen(
                                 val delta = targetState.destination.spatialOrder() - initialState.destination.spatialOrder()
                                 val dir = if (delta >= 0) 1 else -1
                                 slideOutHorizontally(animationSpec = MotionTokens.pageSpring()) { fullWidth ->
-                                    (-fullWidth * 0.16f * dir).roundToInt()
-                                } + fadeOut(tween(130, easing = MotionTokens.EaseOutStrong))
+                                    (-fullWidth * 0.12f * dir).roundToInt()
+                                } + fadeOut(tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong)) +
+                                    scaleOut(
+                                        targetScale = 0.98f,
+                                        animationSpec = tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong)
+                                    )
                             }
                         },
                         popEnterTransition = {
@@ -520,8 +528,12 @@ fun LocalMindRootScreen(
                                 val delta = targetState.destination.spatialOrder() - initialState.destination.spatialOrder()
                                 val dir = if (delta >= 0) 1 else -1
                                 slideInHorizontally(animationSpec = MotionTokens.pageSpring()) { fullWidth ->
-                                    (fullWidth * 0.22f * dir).roundToInt()
-                                } + fadeIn(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong))
+                                    (fullWidth * 0.18f * dir).roundToInt()
+                                } + fadeIn(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong)) +
+                                    scaleIn(
+                                        initialScale = 0.975f,
+                                        animationSpec = tween(MotionTokens.DurationPanelMs, easing = MotionTokens.EaseOutStrong)
+                                    )
                             }
                         },
                         popExitTransition = {
@@ -531,8 +543,12 @@ fun LocalMindRootScreen(
                                 val delta = targetState.destination.spatialOrder() - initialState.destination.spatialOrder()
                                 val dir = if (delta >= 0) 1 else -1
                                 slideOutHorizontally(animationSpec = MotionTokens.pageSpring()) { fullWidth ->
-                                    (-fullWidth * 0.16f * dir).roundToInt()
-                                } + fadeOut(tween(130, easing = MotionTokens.EaseOutStrong))
+                                    (-fullWidth * 0.12f * dir).roundToInt()
+                                } + fadeOut(tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong)) +
+                                    scaleOut(
+                                        targetScale = 0.98f,
+                                        animationSpec = tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong)
+                                    )
                             }
                         }
                     ) {

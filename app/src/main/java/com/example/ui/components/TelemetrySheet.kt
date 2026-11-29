@@ -1,12 +1,17 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -63,7 +68,11 @@ import com.example.data.storage.AppThemeMode
 import com.example.data.storage.SystemPromptPresets
 import com.example.domain.engine.HardwareAccelerator
 import com.example.domain.engine.MemoryStats
+import com.example.ui.theme.LocalMindTypography
 import com.example.ui.theme.LocalSemanticColors
+import com.example.ui.theme.MotionTokens
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.rememberPrefersReducedMotion
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.InferenceTuningConfig
 import kotlin.math.roundToInt
@@ -361,10 +370,11 @@ fun TelemetryAndTuningSheet(
                         switchTag = "thinking_switch"
                     )
                     Hairline()
+                    val reducedMotion = rememberPrefersReducedMotion()
                     AnimatedVisibility(
                         visible = tuning.enableThinking,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
+                        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(MotionTokens.DurationStandardMs)) + expandVertically(MotionTokens.gentleSpring()),
+                        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(MotionTokens.DurationQuickMs)) + shrinkVertically(MotionTokens.snappySpring())
                     ) {
                         Column(modifier = Modifier.padding(top = 12.dp)) {
                             SliderHeaderRow(
@@ -666,8 +676,8 @@ fun TelemetryAndTuningSheet(
 @Composable
 private fun SectionCaption(text: String) {
     Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
+        text = text.uppercase(),
+        style = LocalMindTypography.sectionEyebrow,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
@@ -738,28 +748,46 @@ private fun SelectablePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = if (selected) {
+    val reducedMotion = rememberPrefersReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        contentColor = if (selected) {
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "selectablePillBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (selected) {
             MaterialTheme.colorScheme.onPrimary
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
-        modifier = modifier.minimumInteractiveComponentSize()
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "selectablePillFg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "selectablePillBorder"
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(20.dp),
+        color = bgColor,
+        contentColor = fgColor,
+        border = BorderStroke(width = 1.dp, color = borderColor),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .pressScale(interactionSource, pressedScale = 0.94f)
     ) {
         Text(
             text = label,

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -94,11 +95,14 @@ import com.example.data.local.WorkspaceEntity
 import com.example.ui.components.FloatingCircleButton
 import com.example.ui.components.LocalMindIcons
 import com.example.ui.components.SegmentedPillSwitcher
+import com.example.ui.theme.LocalMindTypography
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.rememberPrefersReducedMotion
+import com.example.ui.theme.staggeredEntrance
 import com.example.ui.theme.tabular
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -386,29 +390,48 @@ fun ThreadsHubScreen(
                                     )
                                 }
 
+                                val filterInteraction = remember { MutableInteractionSource() }
+                                val filterBg by animateColorAsState(
+                                    targetValue = if (showArchived) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        semantic.floatingSurface
+                                    },
+                                    animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
+                                    label = "archivedFilterBg"
+                                )
+                                val filterFg by animateColorAsState(
+                                    targetValue = if (showArchived) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
+                                    label = "archivedFilterFg"
+                                )
+                                val filterBorder by animateColorAsState(
+                                    targetValue = if (showArchived) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                    animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
+                                    label = "archivedFilterBorder"
+                                )
+
                                 Surface(
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         showArchived = !showArchived
                                     },
+                                    interactionSource = filterInteraction,
                                     shape = RoundedCornerShape(20.dp),
-                                    color = if (showArchived) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        semantic.floatingSurface
-                                    },
-                                    contentColor = if (showArchived) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (showArchived) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant
-                                    ),
+                                    color = filterBg,
+                                    contentColor = filterFg,
+                                    border = BorderStroke(1.dp, filterBorder),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
+                                        .pressScale(filterInteraction, pressedScale = 0.94f)
                                         .testTag("toggle_archived_filter")
                                 ) {
                                     AnimatedContent(
@@ -477,8 +500,8 @@ fun ThreadsHubScreen(
                         if (searchOpen && messageHits.isNotEmpty()) {
                             item(key = "message_hits_header") {
                                 Text(
-                                    text = "Matching messages (full-text)",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "MATCHING MESSAGES",
+                                    style = LocalMindTypography.sectionEyebrow,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
                                 )
@@ -522,19 +545,21 @@ fun ThreadsHubScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 40.dp),
+                                        .padding(vertical = 44.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
                                         text = if (showArchived) "No archived threads" else "No matching threads",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        style = LocalMindTypography.editorialHero.copy(fontSize = 26.sp, lineHeight = 32.sp),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.staggeredEntrance(stepIndex = 0)
                                     )
                                     Text(
                                         text = "Start a new on-device conversation below or switch filter.",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.staggeredEntrance(stepIndex = 1)
                                     )
                                 }
                             }
@@ -542,8 +567,8 @@ fun ThreadsHubScreen(
                             if (pinnedThreads.isNotEmpty()) {
                                 item(key = "pinned_section_header") {
                                     Text(
-                                        text = "Pinned",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = "PINNED",
+                                        style = LocalMindTypography.sectionEyebrow,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
                                     )
@@ -598,8 +623,8 @@ fun ThreadsHubScreen(
                             if (recentThreads.isNotEmpty()) {
                                 item(key = "recent_section_header") {
                                     Text(
-                                        text = if (showArchived) "Archived" else "Recents",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = if (showArchived) "ARCHIVED" else "RECENTS",
+                                        style = LocalMindTypography.sectionEyebrow,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)
                                     )

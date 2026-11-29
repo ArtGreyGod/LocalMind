@@ -17,7 +17,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -29,9 +32,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -72,8 +76,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -99,20 +101,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -133,14 +135,17 @@ import com.example.ui.components.ContextWindowGaugePill
 import com.example.ui.components.FloatingCircleButton
 import com.example.ui.components.FloatingPillButton
 import com.example.ui.components.LocalMindIcons
+import com.example.ui.components.LocalMindLogoMark
 import com.example.ui.components.MarkdownText
 import com.example.ui.components.PendingAttachmentCard
 import com.example.ui.components.SlashCommandPopover
 import com.example.ui.components.VoiceListeningBanner
+import com.example.ui.theme.LocalMindTypography
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.rememberPrefersReducedMotion
+import com.example.ui.theme.staggeredEntrance
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.ChatMessageUi
 import com.example.ui.viewmodel.ChatRole
@@ -422,94 +427,112 @@ fun ChatScreen(
             { originalText: String -> editingPromptText = originalText }
         }
 
-        if (uiState.messages.isEmpty()) {
-            WorkbenchEmptyState(
-                isModelLoaded = isReady || isGenerating,
-                activeModel = activeModel,
-                onOpenModelVault = onOpenModelVault,
-                onPickSuggestion = { suggestion -> promptInputState.value = suggestion },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(top = 96.dp, bottom = 160.dp)
-            )
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .widthIn(max = 720.dp)
-                    .align(Alignment.TopCenter)
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 128.dp,
-                    bottom = 204.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                itemsIndexed(
-                    items = uiState.messages,
-                    key = { _, msg -> msg.id },
-                    contentType = { _, msg -> msg.role }
-                ) { index, msg ->
-                    val prevMsg = if (index > 0) uiState.messages[index - 1] else null
-                    val showTrimBoundary = prevMsg?.isOutsideContextWindow == true && !msg.isOutsideContextWindow
+        AnimatedContent(
+            targetState = uiState.messages.isEmpty(),
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    (fadeIn(tween(MotionTokens.DurationPanelMs, easing = MotionTokens.EaseOutStrong)) +
+                        slideInVertically(animationSpec = MotionTokens.gentleSpring()) { it / 16 }) togetherWith
+                        (fadeOut(tween(MotionTokens.DurationQuickMs)) +
+                            slideOutVertically(animationSpec = tween(MotionTokens.DurationQuickMs)) { -it / 24 })
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "workbenchEmptyToChat"
+        ) { isEmpty ->
+            if (isEmpty) {
+                WorkbenchEmptyState(
+                    isModelLoaded = isReady || isGenerating,
+                    activeModel = activeModel,
+                    onOpenModelVault = onOpenModelVault,
+                    onPickSuggestion = { suggestion -> promptInputState.value = suggestion },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(top = 96.dp, bottom = 148.dp)
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .align(Alignment.TopCenter)
+                            .fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = 128.dp,
+                            bottom = 168.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(22.dp)
+                    ) {
+                        itemsIndexed(
+                            items = uiState.messages,
+                            key = { _, msg -> msg.id },
+                            contentType = { _, msg -> msg.role }
+                        ) { index, msg ->
+                            val prevMsg = if (index > 0) uiState.messages[index - 1] else null
+                            val showTrimBoundary = prevMsg?.isOutsideContextWindow == true && !msg.isOutsideContextWindow
 
-                    if (showTrimBoundary) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp)
-                            Text(
-                                text = "Active context window",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (showTrimBoundary) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp)
+                                    Text(
+                                        text = "ACTIVE CONTEXT WINDOW",
+                                        style = LocalMindTypography.sectionEyebrow,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp)
+                                }
+                            }
+
+                            val isLastMessage = index == uiState.messages.lastIndex
+                            val canRegenerate = isReady && !isGenerating && isLastMessage &&
+                                msg.role == ChatRole.ASSISTANT && index > 0 &&
+                                uiState.messages[index - 1].role == ChatRole.USER
+                            val canEditPrompt = isReady && !isGenerating &&
+                                msg.role == ChatRole.USER && index == lastUserIndex
+
+                            EditorialChatItem(
+                                message = msg,
+                                canRegenerate = canRegenerate,
+                                canEditPrompt = canEditPrompt,
+                                isSpeakingThis = speakingMessageId == msg.id,
+                                onCopyMessage = copyMessageStable,
+                                onToggleReadAloud = onToggleReadAloud,
+                                onSelectBranch = onSelectBranch,
+                                onInspectCitation = inspectCitationStable,
+                                onRegenerate = onRegenerateLastResponse,
+                                onEditPrompt = editPromptStable,
+                                onDeleteMessage = onDeleteMessage,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateItem(
+                                        fadeInSpec = if (reducedMotion) null else tween(
+                                            MotionTokens.DurationStandardMs,
+                                            easing = MotionTokens.EaseOutStrong
+                                        ),
+                                        fadeOutSpec = if (reducedMotion) null else tween(MotionTokens.DurationQuickMs),
+                                        placementSpec = if (reducedMotion || msg.isStreaming) null else MotionTokens.listItemSpring<IntOffset>()
+                                    )
+                                    .alpha(if (msg.isOutsideContextWindow) 0.55f else 1f)
                             )
-                            HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp)
+                        }
+
+                        item(key = "bottom_anchor", contentType = "anchor") {
+                            Spacer(modifier = Modifier.height(1.dp))
                         }
                     }
-
-                    val isLastMessage = index == uiState.messages.lastIndex
-                    val canRegenerate = isReady && !isGenerating && isLastMessage &&
-                        msg.role == ChatRole.ASSISTANT && index > 0 &&
-                        uiState.messages[index - 1].role == ChatRole.USER
-                    val canEditPrompt = isReady && !isGenerating &&
-                        msg.role == ChatRole.USER && index == lastUserIndex
-
-                    EditorialChatItem(
-                        message = msg,
-                        canRegenerate = canRegenerate,
-                        canEditPrompt = canEditPrompt,
-                        isSpeakingThis = speakingMessageId == msg.id,
-                        onCopyMessage = copyMessageStable,
-                        onToggleReadAloud = onToggleReadAloud,
-                        onSelectBranch = onSelectBranch,
-                        onInspectCitation = inspectCitationStable,
-                        onRegenerate = onRegenerateLastResponse,
-                        onEditPrompt = editPromptStable,
-                        onDeleteMessage = onDeleteMessage,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem(
-                                fadeInSpec = if (reducedMotion) null else tween(
-                                    MotionTokens.DurationStandardMs,
-                                    easing = MotionTokens.EaseOutStrong
-                                ),
-                                fadeOutSpec = if (reducedMotion) null else tween(MotionTokens.DurationQuickMs),
-                                placementSpec = if (reducedMotion || msg.isStreaming) null else MotionTokens.listItemSpring<IntOffset>()
-                            )
-                            .alpha(if (msg.isOutsideContextWindow) 0.55f else 1f)
-                    )
-                }
-
-                item(key = "bottom_anchor", contentType = "anchor") {
-                    Spacer(modifier = Modifier.height(1.dp))
                 }
             }
         }
@@ -537,8 +560,8 @@ fun ChatScreen(
 
             AnimatedVisibility(
                 visible = uiState.memoryPressureWarning != null,
-                enter = if (reducedMotion) EnterTransition.None else (fadeIn(tween(150)) + expandVertically()),
-                exit = if (reducedMotion) ExitTransition.None else (fadeOut(tween(110)) + shrinkVertically())
+                enter = if (reducedMotion) EnterTransition.None else (fadeIn(tween(MotionTokens.DurationStandardMs)) + expandVertically(MotionTokens.gentleSpring())),
+                exit = if (reducedMotion) ExitTransition.None else (fadeOut(tween(MotionTokens.DurationQuickMs)) + shrinkVertically(MotionTokens.snappySpring()))
             ) {
                 uiState.memoryPressureWarning?.let { warning ->
                     LowMemoryWarningBanner(
@@ -558,18 +581,18 @@ fun ChatScreen(
             enter = if (reducedMotion) EnterTransition.None else (
                 fadeIn(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong)) +
                     scaleIn(
-                        initialScale = 0.92f,
-                        animationSpec = tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong)
+                        initialScale = 0.88f,
+                        animationSpec = MotionTokens.tactileSpring()
                     )
                 ),
             exit = if (reducedMotion) ExitTransition.None else (
                 fadeOut(tween(MotionTokens.DurationQuickMs)) +
-                    scaleOut(targetScale = 0.92f, animationSpec = tween(MotionTokens.DurationQuickMs))
+                    scaleOut(targetScale = 0.88f, animationSpec = tween(MotionTokens.DurationQuickMs))
                 ),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = 156.dp)
+                .padding(end = 20.dp, bottom = 128.dp)
         ) {
             FloatingCircleButton(
                 onClick = {
@@ -664,7 +687,8 @@ private fun FloatingComposerDock(
     val semantic = LocalSemanticColors.current
 
     var promptInput by promptInputState
-    var showComposerMenu by remember { mutableStateOf(false) }
+    var showAttachmentTray by remember { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
@@ -708,6 +732,67 @@ private fun FloatingComposerDock(
         }
     }
 
+    val composerBorderColor by animateColorAsState(
+        targetValue = when {
+            isInputFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+            showAttachmentTray -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.82f)
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "composerBorderColor"
+    )
+    val plusRotation by animateFloatAsState(
+        targetValue = if (showAttachmentTray) 45f else 0f,
+        animationSpec = if (reducedMotion) tween(0) else MotionTokens.tactileSpring(),
+        label = "composerPlusRotation"
+    )
+    val plusContainerColor by animateColorAsState(
+        targetValue = if (showAttachmentTray) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong),
+        label = "plusContainerColor"
+    )
+    val plusIconColor by animateColorAsState(
+        targetValue = if (showAttachmentTray) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong),
+        label = "plusIconColor"
+    )
+
+    val thinkContainerColor by animateColorAsState(
+        targetValue = if (enableThinking) {
+            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "thinkContainerColor"
+    )
+    val thinkContentColor by animateColorAsState(
+        targetValue = if (enableThinking) {
+            MaterialTheme.colorScheme.onTertiaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "thinkContentColor"
+    )
+    val thinkBorderColor by animateColorAsState(
+        targetValue = if (enableThinking) {
+            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.36f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong),
+        label = "thinkBorderColor"
+    )
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -721,19 +806,19 @@ private fun FloatingComposerDock(
                 )
             )
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .align(Alignment.Center)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AnimatedVisibility(
                 visible = matchingSlashCommands.isNotEmpty(),
-                enter = fadeIn(tween(120)) + expandVertically(),
-                exit = fadeOut(tween(100)) + shrinkVertically()
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(MotionTokens.DurationQuickMs)) + expandVertically(MotionTokens.gentleSpring()),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(110)) + shrinkVertically(MotionTokens.snappySpring())
             ) {
                 SlashCommandPopover(
                     commands = matchingSlashCommands,
@@ -750,8 +835,8 @@ private fun FloatingComposerDock(
 
             AnimatedVisibility(
                 visible = isListening,
-                enter = fadeIn(tween(120)) + expandVertically(),
-                exit = fadeOut(tween(100)) + shrinkVertically()
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(MotionTokens.DurationQuickMs)) + expandVertically(MotionTokens.gentleSpring()),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(110)) + shrinkVertically(MotionTokens.snappySpring())
             ) {
                 VoiceListeningBanner(
                     partialTranscript = partialTranscript,
@@ -761,13 +846,13 @@ private fun FloatingComposerDock(
 
             AnimatedVisibility(
                 visible = isGenerating || isLoading || isPreparingImage,
-                enter = fadeIn(tween(140)) + expandVertically(),
-                exit = fadeOut(tween(120)) + shrinkVertically()
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(MotionTokens.DurationStandardMs)) + expandVertically(MotionTokens.gentleSpring()),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(MotionTokens.DurationQuickMs)) + shrinkVertically(MotionTokens.snappySpring())
             ) {
                 val statusLabel = when {
                     isPreparingImage -> "Preparing image..."
                     isLoading -> loadingStage ?: "Loading weights..."
-                    isThinkingStream -> "Thinking..."
+                    isThinkingStream -> "Thinking"
                     else -> "Working"
                 }
                 WorkingStatusIndicator(label = statusLabel)
@@ -775,8 +860,8 @@ private fun FloatingComposerDock(
 
             AnimatedVisibility(
                 visible = attachedDocuments.isNotEmpty() || isIndexingDocument,
-                enter = fadeIn(tween(140)) + expandVertically(),
-                exit = fadeOut(tween(120)) + shrinkVertically()
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(MotionTokens.DurationStandardMs)) + expandVertically(MotionTokens.gentleSpring()),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(MotionTokens.DurationQuickMs)) + shrinkVertically(MotionTokens.snappySpring())
             ) {
                 AttachedDocumentsStrip(
                     documents = attachedDocuments,
@@ -789,11 +874,11 @@ private fun FloatingComposerDock(
                 visible = pendingImages.isNotEmpty() || isPreparingImage,
                 enter = if (reducedMotion) EnterTransition.None else (
                     fadeIn(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong)) +
-                        expandVertically(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong))
+                        expandVertically(MotionTokens.gentleSpring())
                     ),
                 exit = if (reducedMotion) ExitTransition.None else (
                     fadeOut(tween(MotionTokens.DurationQuickMs)) +
-                        shrinkVertically(tween(MotionTokens.DurationQuickMs))
+                        shrinkVertically(MotionTokens.snappySpring())
                     )
             ) {
                 PendingAttachmentCard(
@@ -805,237 +890,31 @@ private fun FloatingComposerDock(
                 )
             }
 
-            // Floating quick-action mini pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FloatingPillButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleThinking()
-                    },
-                    enabled = !isGenerating,
-                    containerColor = if (enableThinking) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        semantic.floatingSurface
-                    },
-                    contentColor = if (enableThinking) {
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    borderColor = if (enableThinking) {
-                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
-                    },
-                    modifier = Modifier.testTag("thinking_toggle_chip")
-                ) {
-                    Icon(
-                        imageVector = LocalMindIcons.Psychology,
-                        contentDescription = stringResource(R.string.btn_toggle_thinking),
-                        tint = if (enableThinking) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (enableThinking) "Think: ON" else "Think: OFF",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-
-                FloatingPillButton(
-                    onClick = launchDocumentPicker,
-                    modifier = Modifier.testTag("attach_document_button")
-                ) {
-                    Icon(
-                        imageVector = LocalMindIcons.Description,
-                        contentDescription = stringResource(R.string.btn_attach_document),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Docs",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-
-                FloatingPillButton(
-                    onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    modifier = Modifier.testTag("photo_picker_button")
-                ) {
-                    Icon(
-                        imageVector = LocalMindIcons.AddPhotoAlternate,
-                        contentDescription = stringResource(R.string.btn_attach_photo),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Photo",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-
-                FloatingPillButton(
-                    onClick = onOpenCamera,
-                    modifier = Modifier.testTag("camera_capture_button")
-                ) {
-                    Icon(
-                        imageVector = LocalMindIcons.CameraAlt,
-                        contentDescription = stringResource(R.string.btn_capture_camera),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Camera",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-
-                if (hasMessages) {
-                    FloatingPillButton(
-                        onClick = onExportMarkdown,
-                        modifier = Modifier.testTag("export_markdown_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = stringResource(R.string.btn_export_markdown),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Export",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
-            }
-
-            // Main Floating Capsule Prompt Composer (Cursor iOS: + | Prompt / Slash | Mic -> Send -> Stop)
+            // Unified, calm prompt composer card with inline expandable tools & understated bottom bar
+            val plusInteraction = remember { MutableInteractionSource() }
+            val thinkInteraction = remember { MutableInteractionSource() }
             val sendInteraction = remember { MutableInteractionSource() }
             val stopInteraction = remember { MutableInteractionSource() }
             val micInteraction = remember { MutableInteractionSource() }
 
             Surface(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(26.dp),
                 color = semantic.floatingSurface,
-                shadowElevation = if (semantic.isDark) 4.dp else 10.dp,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
-                ),
-                modifier = Modifier.fillMaxWidth()
+                shadowElevation = if (semantic.isDark) 3.dp else 8.dp,
+                border = BorderStroke(1.dp, composerBorderColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = if (reducedMotion) tween(0) else MotionTokens.gentleSpring()
+                    )
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box {
-                        Surface(
-                            onClick = { showComposerMenu = true },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .minimumInteractiveComponentSize()
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Quick actions menu",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = showComposerMenu,
-                            onDismissRequest = { showComposerMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Attach Document (PDF / TXT)") },
-                                leadingIcon = { Icon(LocalMindIcons.Description, contentDescription = null) },
-                                onClick = {
-                                    showComposerMenu = false
-                                    launchDocumentPicker()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Attach Photo") },
-                                leadingIcon = { Icon(LocalMindIcons.AddPhotoAlternate, contentDescription = null) },
-                                onClick = {
-                                    showComposerMenu = false
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Capture Photo") },
-                                leadingIcon = { Icon(LocalMindIcons.CameraAlt, contentDescription = null) },
-                                onClick = {
-                                    showComposerMenu = false
-                                    onOpenCamera()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Slash Commands (/)") },
-                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                                onClick = {
-                                    showComposerMenu = false
-                                    promptInput = "/"
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Customize & Telemetry") },
-                                leadingIcon = { Icon(LocalMindIcons.Tune, contentDescription = null) },
-                                onClick = {
-                                    showComposerMenu = false
-                                    onOpenTelemetrySheet()
-                                }
-                            )
-                            if (hasMessages) {
-                                DropdownMenuItem(
-                                    text = { Text("Export Markdown") },
-                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                                    onClick = {
-                                        showComposerMenu = false
-                                        onExportMarkdown()
-                                    }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("New Thread") },
-                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                                onClick = {
-                                    showComposerMenu = false
-                                    onResetConversation()
-                                }
-                            )
-                        }
-                    }
-
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Input field with generous breathing room
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .defaultMinSize(minHeight = 44.dp)
-                            .padding(vertical = 10.dp),
+                            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (promptInput.isEmpty()) {
@@ -1046,7 +925,7 @@ private fun FloatingComposerDock(
                                     "Follow up or type /..."
                                 },
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1061,139 +940,332 @@ private fun FloatingComposerDock(
                             maxLines = 5,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onFocusChanged { isInputFocused = it.isFocused }
                                 .testTag("prompt_input_field")
                         )
                     }
 
-                    val actionMode = when {
-                        isGenerating -> ComposerActionMode.STOP
-                        promptInput.isBlank() && pendingImages.isEmpty() -> ComposerActionMode.MIC
-                        else -> ComposerActionMode.SEND
+                    // Inline expandable attachment & utility tray (hidden by default to keep composer serene)
+                    AnimatedVisibility(
+                        visible = showAttachmentTray,
+                        enter = if (reducedMotion) EnterTransition.None else (
+                            fadeIn(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong)) +
+                                expandVertically(animationSpec = MotionTokens.gentleSpring())
+                            ),
+                        exit = if (reducedMotion) ExitTransition.None else (
+                            fadeOut(tween(MotionTokens.DurationQuickMs)) +
+                                shrinkVertically(animationSpec = MotionTokens.snappySpring())
+                            )
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ComposerTrayChip(
+                                    icon = LocalMindIcons.Description,
+                                    label = "Docs",
+                                    contentDescription = stringResource(R.string.btn_attach_document),
+                                    onClick = {
+                                        showAttachmentTray = false
+                                        launchDocumentPicker()
+                                    },
+                                    modifier = Modifier.testTag("attach_document_button")
+                                )
+                                ComposerTrayChip(
+                                    icon = LocalMindIcons.AddPhotoAlternate,
+                                    label = "Photo",
+                                    contentDescription = stringResource(R.string.btn_attach_photo),
+                                    onClick = {
+                                        showAttachmentTray = false
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("photo_picker_button")
+                                )
+                                ComposerTrayChip(
+                                    icon = LocalMindIcons.CameraAlt,
+                                    label = "Camera",
+                                    contentDescription = stringResource(R.string.btn_capture_camera),
+                                    onClick = {
+                                        showAttachmentTray = false
+                                        onOpenCamera()
+                                    },
+                                    modifier = Modifier.testTag("camera_capture_button")
+                                )
+                                ComposerTrayChip(
+                                    icon = LocalMindIcons.Tune,
+                                    label = "Commands",
+                                    contentDescription = "Slash commands",
+                                    onClick = {
+                                        showAttachmentTray = false
+                                        promptInput = "/"
+                                    }
+                                )
+                                if (hasMessages) {
+                                    ComposerTrayChip(
+                                        icon = Icons.Rounded.Share,
+                                        label = "Export",
+                                        contentDescription = stringResource(R.string.btn_export_markdown),
+                                        onClick = {
+                                            showAttachmentTray = false
+                                            onExportMarkdown()
+                                        },
+                                        modifier = Modifier.testTag("export_markdown_button")
+                                    )
+                                    ComposerTrayChip(
+                                        icon = Icons.Rounded.Refresh,
+                                        label = "New",
+                                        contentDescription = "New thread",
+                                        onClick = {
+                                            showAttachmentTray = false
+                                            onResetConversation()
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    AnimatedContent(
-                        targetState = actionMode,
-                        transitionSpec = {
-                            if (reducedMotion) {
-                                EnterTransition.None togetherWith ExitTransition.None
-                            } else {
-                                (fadeIn(tween(150, easing = MotionTokens.EaseOutStrong)) +
-                                    scaleIn(initialScale = 0.88f, animationSpec = tween(150, easing = MotionTokens.EaseOutStrong))) togetherWith
-                                    (fadeOut(tween(110)) + scaleOut(targetScale = 0.88f, animationSpec = tween(110)))
-                            }
-                        },
-                        label = "composerActionMorph"
-                    ) { mode ->
-                        when (mode) {
-                            ComposerActionMode.STOP -> {
-                                Surface(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onStopGeneration()
-                                    },
-                                    interactionSource = stopInteraction,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .pressScale(stopInteraction, pressedScale = 0.90f)
-                                        .testTag("stop_generation_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = LocalMindIcons.Stop,
-                                            contentDescription = stringResource(R.string.btn_stop_generation),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                    // Calm bottom utility bar: [+] [Think] ............ [Mic / Send / Stop]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showAttachmentTray = !showAttachmentTray
+                                },
+                                interactionSource = plusInteraction,
+                                shape = CircleShape,
+                                color = plusContainerColor,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .pressScale(plusInteraction, pressedScale = 0.90f)
+                                    .testTag("composer_attach_toggle")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = if (showAttachmentTray) "Close attachments" else "Attach files or actions",
+                                        tint = plusIconColor,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer { rotationZ = plusRotation }
+                                    )
                                 }
                             }
 
-                            ComposerActionMode.MIC -> {
-                                Surface(
-                                    onClick = {
-                                        if (isListening) {
-                                            onStopVoiceDictation()
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleThinking()
+                                },
+                                enabled = !isGenerating,
+                                interactionSource = thinkInteraction,
+                                shape = RoundedCornerShape(18.dp),
+                                color = thinkContainerColor,
+                                contentColor = thinkContentColor,
+                                border = BorderStroke(1.dp, thinkBorderColor),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .pressScale(thinkInteraction, enabled = !isGenerating, pressedScale = 0.95f)
+                                    .testTag("thinking_toggle_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = LocalMindIcons.Psychology,
+                                        contentDescription = stringResource(R.string.btn_toggle_thinking),
+                                        tint = if (enableThinking) {
+                                            MaterialTheme.colorScheme.tertiary
                                         } else {
-                                            val granted = ContextCompat.checkSelfPermission(
-                                                context,
-                                                Manifest.permission.RECORD_AUDIO
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                            if (granted) {
-                                                onStartVoiceDictation(appendDictatedText)
-                                            } else {
-                                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                            }
-                                        }
-                                    },
-                                    interactionSource = micInteraction,
-                                    shape = CircleShape,
-                                    color = if (isListening) {
-                                        semantic.liveEmerald
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    contentColor = if (isListening) {
-                                        Color.White
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .pressScale(micInteraction, pressedScale = 0.90f)
-                                        .testTag("voice_dictate_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (isListening) LocalMindIcons.Stop else LocalMindIcons.Mic,
-                                            contentDescription = if (isListening) {
-                                                stringResource(R.string.btn_stop_dictate)
-                                            } else {
-                                                stringResource(R.string.btn_voice_dictate)
-                                            },
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                        },
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (enableThinking) "Think" else "Direct",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                 }
                             }
+                        }
 
-                            ComposerActionMode.SEND -> {
-                                val canSend = isReady && (promptInput.isNotBlank() || pendingImages.isNotEmpty())
-                                Surface(
-                                    onClick = {
-                                        val text = promptInput
-                                        promptInput = ""
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onSendPrompt(text)
-                                    },
-                                    enabled = canSend,
-                                    interactionSource = sendInteraction,
-                                    shape = CircleShape,
-                                    color = if (canSend) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    contentColor = if (canSend) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                    },
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .pressScale(sendInteraction, enabled = canSend, pressedScale = 0.90f)
-                                        .testTag("send_prompt_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = LocalMindIcons.ArrowUpward,
-                                            contentDescription = stringResource(R.string.btn_send_prompt),
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                        val actionMode = when {
+                            isGenerating -> ComposerActionMode.STOP
+                            promptInput.isBlank() && pendingImages.isEmpty() -> ComposerActionMode.MIC
+                            else -> ComposerActionMode.SEND
+                        }
+
+                        AnimatedContent(
+                            targetState = actionMode,
+                            transitionSpec = {
+                                if (reducedMotion) {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                } else {
+                                    (fadeIn(tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong)) +
+                                        scaleIn(initialScale = 0.84f, animationSpec = MotionTokens.tactileSpring())) togetherWith
+                                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.84f, animationSpec = tween(110)))
+                                }
+                            },
+                            label = "composerActionMorph"
+                        ) { mode ->
+                            when (mode) {
+                                ComposerActionMode.STOP -> {
+                                    Surface(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onStopGeneration()
+                                        },
+                                        interactionSource = stopInteraction,
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .pressScale(stopInteraction, pressedScale = 0.90f)
+                                            .testTag("stop_generation_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = LocalMindIcons.Stop,
+                                                contentDescription = stringResource(R.string.btn_stop_generation),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                ComposerActionMode.MIC -> {
+                                    val micBg by animateColorAsState(
+                                        targetValue = if (isListening) {
+                                            semantic.liveEmerald
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs),
+                                        label = "micBg"
+                                    )
+                                    val micFg by animateColorAsState(
+                                        targetValue = if (isListening) {
+                                            Color.White
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs),
+                                        label = "micFg"
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            if (isListening) {
+                                                onStopVoiceDictation()
+                                            } else {
+                                                val granted = ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    Manifest.permission.RECORD_AUDIO
+                                                ) == PackageManager.PERMISSION_GRANTED
+                                                if (granted) {
+                                                    onStartVoiceDictation(appendDictatedText)
+                                                } else {
+                                                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                }
+                                            }
+                                        },
+                                        interactionSource = micInteraction,
+                                        shape = CircleShape,
+                                        color = micBg,
+                                        contentColor = micFg,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .pressScale(micInteraction, pressedScale = 0.90f)
+                                            .testTag("voice_dictate_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isListening) LocalMindIcons.Stop else LocalMindIcons.Mic,
+                                                contentDescription = if (isListening) {
+                                                    stringResource(R.string.btn_stop_dictate)
+                                                } else {
+                                                    stringResource(R.string.btn_voice_dictate)
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                ComposerActionMode.SEND -> {
+                                    val canSend = isReady && (promptInput.isNotBlank() || pendingImages.isNotEmpty())
+                                    val sendBg by animateColorAsState(
+                                        targetValue = if (canSend) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs),
+                                        label = "sendBg"
+                                    )
+                                    val sendFg by animateColorAsState(
+                                        targetValue = if (canSend) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs),
+                                        label = "sendFg"
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            val text = promptInput
+                                            promptInput = ""
+                                            showAttachmentTray = false
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onSendPrompt(text)
+                                        },
+                                        enabled = canSend,
+                                        interactionSource = sendInteraction,
+                                        shape = CircleShape,
+                                        color = sendBg,
+                                        contentColor = sendFg,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .pressScale(sendInteraction, enabled = canSend, pressedScale = 0.90f)
+                                            .testTag("send_prompt_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = LocalMindIcons.ArrowUpward,
+                                                contentDescription = stringResource(R.string.btn_send_prompt),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1201,6 +1273,47 @@ private fun FloatingComposerDock(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ComposerTrayChip(
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .minimumInteractiveComponentSize()
+            .pressScale(interactionSource, pressedScale = 0.94f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -1406,13 +1519,18 @@ private fun FloatingThreadTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val dotColor = when (engineState) {
+                        val targetDotColor = when (engineState) {
                             is EngineLifecycleState.Ready,
                             is EngineLifecycleState.Generating,
                             is EngineLifecycleState.Loading -> semantic.liveEmerald
                             is EngineLifecycleState.Error -> MaterialTheme.colorScheme.error
                             is EngineLifecycleState.Idle -> MaterialTheme.colorScheme.outline
                         }
+                        val dotColor by animateColorAsState(
+                            targetValue = targetDotColor,
+                            animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
+                            label = "topBarDotColor"
+                        )
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
@@ -1470,7 +1588,11 @@ private fun FloatingThreadTopBar(
             }
 
             // Quiet workspace & context window status sub-row
-            if (contextUsedTokens > 0 || activeModel != null) {
+            AnimatedVisibility(
+                visible = contextUsedTokens > 0 || activeModel != null,
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(MotionTokens.DurationStandardMs)) + expandVertically(MotionTokens.gentleSpring()),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(MotionTokens.DurationQuickMs)) + shrinkVertically(MotionTokens.snappySpring())
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1479,9 +1601,9 @@ private fun FloatingThreadTopBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = workspaceName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = workspaceName.uppercase(),
+                        style = LocalMindTypography.sectionEyebrow,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1500,41 +1622,72 @@ private fun FloatingThreadTopBar(
 @Composable
 private fun WorkingStatusIndicator(label: String) {
     val reducedMotion = rememberPrefersReducedMotion()
-    val alpha = if (!reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "workingPulse")
-        val anim by transition.animateFloat(
-            initialValue = 1.0f,
-            targetValue = 0.35f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(750, easing = MotionTokens.EaseInOutStrong),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "workingAlpha"
-        )
-        anim
-    } else {
-        1.0f
-    }
+    val dotColor = LocalSemanticColors.current.liveEmerald
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .graphicsLayer { this.alpha = alpha }
-                .clip(CircleShape)
-                .background(LocalSemanticColors.current.liveEmerald)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (!reducedMotion) {
+            val transition = rememberInfiniteTransition(label = "workingWave")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (i in 0..2) {
+                    val wave by transition.animateFloat(
+                        initialValue = 0.28f,
+                        targetValue = 1.0f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(680, easing = MotionTokens.EaseInOutStrong),
+                            repeatMode = RepeatMode.Reverse,
+                            initialStartOffset = StartOffset(i * 150)
+                        ),
+                        label = "dotWave_$i"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .graphicsLayer {
+                                alpha = wave
+                                val s = 0.8f + (wave * 0.25f)
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+        }
+
+        AnimatedContent(
+            targetState = label,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(MotionTokens.DurationQuickMs)) togetherWith fadeOut(tween(110))
+                }
+            },
+            label = "workingStatusText"
+        ) { currentLabel ->
+            Text(
+                text = currentLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -1554,43 +1707,32 @@ private fun WorkbenchEmptyState(
     ) {
         Column(
             modifier = Modifier.widthIn(max = 520.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
             horizontalAlignment = Alignment.Start
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.staggeredEntrance(stepIndex = 0)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_local_ai_hero_1794535707681),
-                        contentDescription = stringResource(R.string.hero_image_desc),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                LocalMindLogoMark(size = 46.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (isModelLoaded) {
                             activeModel?.displayName ?: "Model Ready"
                         } else {
-                            "Offline Engine"
+                            "LocalMind"
                         },
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
                         text = if (isModelLoaded) {
-                            "Private on-device weights active"
+                            "PRIVATE ON-DEVICE WEIGHTS"
                         } else {
-                            "LiteRT-LM & llama.cpp runtime"
+                            "LITERT-LM & LLAMA.CPP"
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = LocalMindTypography.sectionEyebrow,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -1598,15 +1740,17 @@ private fun WorkbenchEmptyState(
 
             Text(
                 text = if (isModelLoaded) "What would you like to explore?" else "Load a local model to begin",
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground
+                style = LocalMindTypography.editorialHero,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.staggeredEntrance(stepIndex = 1)
             )
 
             if (!isModelLoaded) {
                 Text(
                     text = stringResource(R.string.empty_chat_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.staggeredEntrance(stepIndex = 2)
                 )
                 FloatingPillButton(
                     onClick = onOpenModelVault,
@@ -1614,6 +1758,7 @@ private fun WorkbenchEmptyState(
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     borderColor = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
+                        .staggeredEntrance(stepIndex = 3)
                         .pressScale(vaultInteraction)
                         .testTag("empty_open_vault_button")
                 ) {
@@ -1630,12 +1775,19 @@ private fun WorkbenchEmptyState(
                 )
                 Column(modifier = Modifier.fillMaxWidth()) {
                     prompts.forEachIndexed { idx, sample ->
+                        val rowInteraction = remember(idx) { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .staggeredEntrance(stepIndex = 2 + idx, stepDelayMs = 50L)
                                 .minimumInteractiveComponentSize()
-                                .clickable { onPickSuggestion(sample) }
-                                .padding(vertical = 12.dp),
+                                .clip(RoundedCornerShape(12.dp))
+                                .pressScale(rowInteraction, pressedScale = 0.985f)
+                                .clickable(
+                                    interactionSource = rowInteraction,
+                                    indication = null
+                                ) { onPickSuggestion(sample) }
+                                .padding(vertical = 13.dp, horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1784,7 +1936,7 @@ private fun EditorialChatItem(
                     MarkdownText(
                         markdown = message.text,
                         color = MaterialTheme.colorScheme.onBackground,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = LocalMindTypography.assistantProse,
                         isStreaming = message.isStreaming && !message.isThinking,
                         codeContainerColor = MaterialTheme.colorScheme.surface,
                         inlineCodeBackground = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1878,12 +2030,23 @@ private fun MessageActionRow(
     onRegenerate: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val reducedMotion = rememberPrefersReducedMotion()
     val copyInteraction = remember { MutableInteractionSource() }
     val speakInteraction = remember { MutableInteractionSource() }
     val editInteraction = remember { MutableInteractionSource() }
     val regenInteraction = remember { MutableInteractionSource() }
     val deleteInteraction = remember { MutableInteractionSource() }
     val iconTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    val copyTint by animateColorAsState(
+        targetValue = if (justCopied) LocalSemanticColors.current.liveEmerald else iconTint,
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs),
+        label = "copyTint"
+    )
+    val speakTint by animateColorAsState(
+        targetValue = if (isSpeakingThis) LocalSemanticColors.current.liveEmerald else iconTint,
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationQuickMs),
+        label = "speakTint"
+    )
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1897,12 +2060,22 @@ private fun MessageActionRow(
                 .pressScale(copyInteraction, pressedScale = 0.90f)
                 .testTag("copy_message_button")
         ) {
-            Icon(
-                imageVector = if (justCopied) Icons.Rounded.Check else LocalMindIcons.ContentCopy,
-                contentDescription = stringResource(R.string.btn_copy_message),
-                tint = if (justCopied) LocalSemanticColors.current.liveEmerald else iconTint,
-                modifier = Modifier.size(17.dp)
-            )
+            AnimatedContent(
+                targetState = justCopied,
+                transitionSpec = {
+                    if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+                    else (fadeIn(tween(140)) + scaleIn(initialScale = 0.75f, animationSpec = MotionTokens.tactileSpring())) togetherWith
+                        (fadeOut(tween(100)) + scaleOut(targetScale = 0.75f))
+                },
+                label = "copyIconMorph"
+            ) { copied ->
+                Icon(
+                    imageVector = if (copied) Icons.Rounded.Check else LocalMindIcons.ContentCopy,
+                    contentDescription = stringResource(R.string.btn_copy_message),
+                    tint = copyTint,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
         }
 
         if (canReadAloud) {
@@ -1914,16 +2087,26 @@ private fun MessageActionRow(
                     .pressScale(speakInteraction, pressedScale = 0.90f)
                     .testTag("read_aloud_button")
             ) {
-                Icon(
-                    imageVector = if (isSpeakingThis) LocalMindIcons.Stop else LocalMindIcons.VolumeUp,
-                    contentDescription = if (isSpeakingThis) {
-                        stringResource(R.string.btn_stop_speaking)
-                    } else {
-                        stringResource(R.string.btn_read_aloud)
+                AnimatedContent(
+                    targetState = isSpeakingThis,
+                    transitionSpec = {
+                        if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+                        else (fadeIn(tween(140)) + scaleIn(initialScale = 0.8f, animationSpec = MotionTokens.tactileSpring())) togetherWith
+                            (fadeOut(tween(100)) + scaleOut(targetScale = 0.8f))
                     },
-                    tint = if (isSpeakingThis) LocalSemanticColors.current.liveEmerald else iconTint,
-                    modifier = Modifier.size(17.dp)
-                )
+                    label = "speakIconMorph"
+                ) { speaking ->
+                    Icon(
+                        imageVector = if (speaking) LocalMindIcons.Stop else LocalMindIcons.VolumeUp,
+                        contentDescription = if (speaking) {
+                            stringResource(R.string.btn_stop_speaking)
+                        } else {
+                            stringResource(R.string.btn_read_aloud)
+                        },
+                        tint = speakTint,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
         }
 
@@ -2013,9 +2196,20 @@ private fun ThinkingProcessCard(
         label = "thinkingChevron"
     )
 
+    val accentBarColor by animateColorAsState(
+        targetValue = if (isThinking) {
+            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
+        label = "thinkingAccentBar"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = if (reducedMotion) tween(0) else MotionTokens.gentleSpring())
             .testTag("thinking_block")
     ) {
         Row(
@@ -2034,7 +2228,7 @@ private fun ThinkingProcessCard(
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.tertiary
                 )
             }
             Text(
@@ -2061,8 +2255,8 @@ private fun ThinkingProcessCard(
         AnimatedVisibility(
             visible = expanded && thinkingText.isNotBlank(),
             enter = if (reducedMotion) EnterTransition.None else (
-                fadeIn(tween(MotionTokens.DurationQuickMs, easing = MotionTokens.EaseOutStrong)) +
-                    expandVertically(animationSpec = MotionTokens.snappySpring())
+                fadeIn(tween(MotionTokens.DurationStandardMs, easing = MotionTokens.EaseOutStrong)) +
+                    expandVertically(animationSpec = MotionTokens.gentleSpring())
                 ),
             exit = if (reducedMotion) ExitTransition.None else (
                 fadeOut(tween(110)) +
@@ -2079,18 +2273,13 @@ private fun ThinkingProcessCard(
                     modifier = Modifier
                         .width(2.dp)
                         .fillMaxHeight()
-                        .background(
-                            if (isThinking) {
-                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        )
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(accentBarColor)
                 )
                 MarkdownText(
                     markdown = thinkingText.trim(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.92f),
+                    style = LocalMindTypography.thoughtProse,
                     isStreaming = isThinking,
                     codeContainerColor = MaterialTheme.colorScheme.surface,
                     accentColor = MaterialTheme.colorScheme.secondary,
