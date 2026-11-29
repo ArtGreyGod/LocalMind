@@ -59,7 +59,10 @@ jobs:
           fi
 
       - name: Build Debug APK (Kotlin + C++17 llama.cpp NDK, Vulkan GPU offload)
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          chmod +x gradlew
+          [ -f .env.example ] || touch .env.example
+          ./gradlew assembleDebug --no-daemon
 
       - name: Copy APK with readable name
         run: cp app/build/outputs/apk/debug/app-debug.apk LocalMind-arm64-debug.apk
