@@ -24,12 +24,18 @@ import com.example.domain.engine.InferenceInput
 import com.example.domain.engine.LocalModelEntry
 import com.example.domain.engine.ModelLoadConfig
 import com.example.domain.engine.PreparedImage
+import com.example.domain.model.ActiveRoleplaySessionUi
 import com.example.domain.model.CompareSlotResult
 import com.example.domain.model.CompareSlotStatus
 import com.example.domain.model.ModelBenchmarkResult
 import com.example.domain.model.ModelCompareRunState
 import com.example.domain.model.ModelFitEstimator
 import com.example.domain.model.ModelTuningProfile
+import com.example.domain.model.RoleplayCharacter
+import com.example.domain.model.RoleplayPersona
+import com.example.domain.model.RoleplayPromptAssembler
+import com.example.domain.model.RoleplayPromptPreset
+import com.example.domain.model.RoleplaySessionSummary
 import com.example.domain.model.SmmBenchmarkPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +48,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -53,6 +60,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -66,6 +74,7 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
     private val imagePreprocessor = app.imagePreprocessor
     private val engineCoordinator = app.engineCoordinator
     private val chatHistoryRepository = app.chatHistoryRepository
+    private val roleplayRepository = app.roleplayRepository
     private val localRagRepository = app.localRagRepository
     private val huggingFaceHubRepository = app.huggingFaceHubRepository
     private val voiceController = app.voiceController
@@ -140,6 +149,51 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
     private val _compareState = MutableStateFlow(ModelCompareRunState())
     val compareState: StateFlow<ModelCompareRunState> = _compareState.asStateFlow()
 
+    val roleplayCharacters: StateFlow<List<RoleplayCharacter>> =
+        roleplayRepository.characters.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val roleplayPromptPresets: StateFlow<List<RoleplayPromptPreset>> =
+        roleplayRepository.promptPresets.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val roleplayPersonas: StateFlow<List<RoleplayPersona>> =
+        roleplayRepository.personas.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val roleplaySessions: StateFlow<List<RoleplaySessionSummary>> =
+        combine(
+            roleplayRepository.roleplayThreads,
+            roleplayRepository.characters,
+            roleplayRepository.personas
+        ) { threadsList, chars, personasList ->
+            val charMap = chars.associateBy { it.id }
+            val personaMap = personasList.associateBy { it.id }
+            threadsList.map { thread ->
+                RoleplaySessionSummary(
+                    thread = thread,
+                    character = thread.roleplayCharacterId?.let { charMap[it] },
+                    personaName = thread.roleplayPersonaId?.let { personaMap[it]?.name }
+                )
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private val _activeRoleplaySession = MutableStateFlow<ActiveRoleplaySessionUi?>(null)
+    val activeRoleplaySession: StateFlow<ActiveRoleplaySessionUi?> = _activeRoleplaySession.asStateFlow()
+
     private val _uiState = MutableStateFlow(LocalMindUiState())
     val uiState: StateFlow<LocalMindUiState> = _uiState.asStateFlow()
 
@@ -191,6 +245,7 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastTurnImageAttachment: PreparedImage? = null
     private var attemptedStartupAutoload = false
     private var needsEngineResync = false
+    private var lastStandardThreadId: String? = null
 
     // Per-thread composer drafts and staged image attachments (session-scoped)
     private val draftsByThread = mutableMapOf<String, String>()
@@ -331,13 +386,15 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun initializeDatabaseThread() {
         viewModelScope.launch {
+            roleplayRepository.ensureSeeded()
             val thread = chatHistoryRepository.ensureSeededAndGetInitialThread()
             loadThreadIntoUi(thread)
         }
     }
 
     private suspend fun loadThreadIntoUi(thread: ChatThreadEntity) {
-        val workspace = chatHistoryRepository.getWorkspace(thread.workspaceId)
+        val isRoleplay = !thread.roleplayCharacterId.isNullOrBlank()
+        val workspace = if (!isRoleplay) chatHistoryRepository.getWorkspace(thread.workspaceId) else null
         val loadedMessages = chatHistoryRepository.loadActiveBranchMessages(
             threadId = thread.id,
             trimBeforeTurnOrder = thread.trimBeforeTurnOrder
@@ -351,6 +408,27 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
                 pendingImagesByThread[previousThreadId] = out.attachedImages
             }
         }
+
+        if (isRoleplay) {
+            val char = thread.roleplayCharacterId?.let { roleplayRepository.getCharacter(it) }
+            val persona = roleplayRepository.getPersona(thread.roleplayPersonaId)
+            val preset = roleplayRepository.getPromptPreset(
+                thread.roleplayPromptPresetId ?: char?.defaultPromptPresetId
+            )
+            _activeRoleplaySession.value = char?.let {
+                ActiveRoleplaySessionUi(
+                    threadId = thread.id,
+                    character = it,
+                    persona = persona,
+                    promptPreset = preset,
+                    sceneNote = thread.roleplaySceneNote.orEmpty()
+                )
+            }
+        } else {
+            lastStandardThreadId = thread.id
+            _activeRoleplaySession.value = null
+        }
+
         _uiState.update { state ->
             state.copy(
                 activeThreadId = thread.id,
@@ -362,7 +440,7 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
                 pendingImages = pendingImagesByThread[thread.id].orEmpty(),
                 estimatedContextTokens = estimateTokenCount(loadedMessages),
                 threadMemorySummary = thread.memorySummary,
-                tuning = if (workspace != null && workspace.systemPrompt.isNotBlank()) {
+                tuning = if (!isRoleplay && workspace != null && workspace.systemPrompt.isNotBlank()) {
                     state.tuning.copy(systemPrompt = workspace.systemPrompt)
                 } else {
                     state.tuning
@@ -1698,6 +1776,10 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
 
+            val rpSession = _activeRoleplaySession.value?.takeIf { it.threadId == threadId }
+            val userSpeaker = rpSession?.effectiveUserName ?: "User"
+            val assistantSpeaker = rpSession?.character?.name ?: "Assistant"
+
             val historyBlock = if (needsEngineResync) {
                 val activePrior = priorMessages.filterNot { it.isOutsideContextWindow }
                 val memorySummary = _uiState.value.threadMemorySummary?.takeIf { it.isNotBlank() }
@@ -1709,7 +1791,7 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
                             if (activePrior.isNotEmpty()) appendLine()
                         }
                         activePrior.forEach { m ->
-                            val who = if (m.role == ChatRole.USER) "User" else "Assistant"
+                            val who = if (m.role == ChatRole.USER) userSpeaker else assistantSpeaker
                             appendLine("$who: ${m.text.trim()}")
                         }
                         appendLine("</conversation_history>")
@@ -1730,13 +1812,23 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             val tuning = _uiState.value.tuning
+            val effectiveSystemPrompt = if (rpSession != null) {
+                RoleplayPromptAssembler.assembleSystemPrompt(
+                    character = rpSession.character,
+                    preset = rpSession.promptPreset,
+                    persona = rpSession.persona,
+                    sceneNote = rpSession.sceneNote
+                )
+            } else {
+                tuning.systemPrompt
+            }
             val input = InferenceInput(
                 prompt = promptForEngine,
                 imageAttachments = attachedImages,
                 maxTokens = tuning.maxTokens,
                 enableThinking = tuning.enableThinking,
                 thinkingBudgetTokens = tuning.thinkingBudgetTokens,
-                systemPrompt = tuning.systemPrompt
+                systemPrompt = effectiveSystemPrompt
             )
 
             val thinkingBuffer = StringBuilder()
@@ -2149,6 +2241,278 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
     private suspend fun refreshMemoryStatsNow() {
         val stats = engineCoordinator.getMemoryStats()
         _uiState.update { it.copy(memoryStats = stats) }
+    }
+
+    // --- Roleplay Studio: Characters, Saveable RP Prompts, Personas & Sessions ---
+
+    fun ensureStandardWorkbenchThread() {
+        if (_activeRoleplaySession.value == null) return
+        viewModelScope.launch {
+            generationJob?.cancel()
+            lastTurnImageAttachment = null
+            engineCoordinator.resetSession()
+            val target = lastStandardThreadId?.let { chatHistoryRepository.getThread(it) }
+                ?: chatHistoryRepository.ensureSeededAndGetInitialThread()
+            loadThreadIntoUi(target)
+            refreshMemoryStatsNow()
+        }
+    }
+
+    fun saveRoleplayCharacter(
+        character: RoleplayCharacter,
+        pickedAvatarUri: Uri? = null,
+        clearAvatar: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val saved = roleplayRepository.saveCharacter(character, pickedAvatarUri, clearAvatar)
+            // Refresh active roleplay session if this character is currently open
+            _activeRoleplaySession.value?.let { active ->
+                if (active.character.id == saved.id) {
+                    val preset = roleplayRepository.getPromptPreset(
+                        saved.defaultPromptPresetId ?: active.promptPreset?.id
+                    )
+                    _activeRoleplaySession.value = active.copy(character = saved, promptPreset = preset)
+                    needsEngineResync = true
+                }
+            }
+            _uiState.update { it.copy(statusBanner = "Saved character \"${saved.name}\"") }
+        }
+    }
+
+    fun duplicateRoleplayCharacter(character: RoleplayCharacter) {
+        viewModelScope.launch {
+            val copy = roleplayRepository.duplicateCharacter(character)
+            _uiState.update { it.copy(statusBanner = "Duplicated as \"${copy.name}\"") }
+        }
+    }
+
+    fun deleteRoleplayCharacter(characterId: String) {
+        viewModelScope.launch {
+            val wasActive = _activeRoleplaySession.value?.character?.id == characterId
+            roleplayRepository.deleteCharacter(characterId)
+            if (wasActive) {
+                ensureStandardWorkbenchThread()
+            }
+            _uiState.update { it.copy(statusBanner = "Character card deleted") }
+        }
+    }
+
+    fun importRoleplayCardUri(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("Could not read selected file.")
+                    roleplayRepository.importCharacterCardBytes(bytes).getOrThrow()
+                }
+            }
+            result.onSuccess { imported ->
+                _uiState.update { it.copy(statusBanner = "Imported character \"${imported.name}\"") }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(statusBanner = "Import failed: ${err.message ?: "Unsupported card file"}")
+                }
+            }
+        }
+    }
+
+    fun exportRoleplayCardToUri(character: RoleplayCharacter, destinationUri: Uri, asPng: Boolean) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val payload = if (asPng) {
+                        roleplayRepository.exportCharacterAsPng(character).getOrThrow()
+                    } else {
+                        roleplayRepository.exportCharacterAsJson(character).toByteArray(StandardCharsets.UTF_8)
+                    }
+                    app.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                        out.write(payload)
+                        out.flush()
+                    } ?: error("Could not write to destination file.")
+                }
+            }
+            result.onSuccess {
+                val fmt = if (asPng) "PNG card" else "JSON card"
+                _uiState.update { it.copy(statusBanner = "Exported \"${character.name}\" as $fmt") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(statusBanner = "Export failed: ${err.message ?: "I/O error"}") }
+            }
+        }
+    }
+
+    fun saveRoleplayPromptPreset(preset: RoleplayPromptPreset) {
+        viewModelScope.launch {
+            val saved = roleplayRepository.savePromptPreset(preset)
+            _activeRoleplaySession.value?.let { active ->
+                if (active.promptPreset?.id == saved.id) {
+                    _activeRoleplaySession.value = active.copy(promptPreset = saved)
+                    needsEngineResync = true
+                }
+            }
+            _uiState.update { it.copy(statusBanner = "Saved RP prompt \"${saved.name}\"") }
+        }
+    }
+
+    fun setDefaultRoleplayPromptPreset(presetId: String) {
+        viewModelScope.launch {
+            roleplayRepository.setDefaultPromptPreset(presetId)
+            _uiState.update { it.copy(statusBanner = "Updated default RP system prompt") }
+        }
+    }
+
+    fun deleteRoleplayPromptPreset(presetId: String) {
+        viewModelScope.launch {
+            roleplayRepository.deletePromptPreset(presetId)
+            _uiState.update { it.copy(statusBanner = "Prompt preset deleted") }
+        }
+    }
+
+    fun restoreStarterRoleplayPrompts() {
+        viewModelScope.launch {
+            roleplayRepository.restoreStarterPromptPresets()
+            _uiState.update { it.copy(statusBanner = "Restored starter RP prompt presets") }
+        }
+    }
+
+    fun saveRoleplayPersona(
+        persona: RoleplayPersona,
+        pickedAvatarUri: Uri? = null,
+        clearAvatar: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val saved = roleplayRepository.savePersona(persona, pickedAvatarUri, clearAvatar)
+            _activeRoleplaySession.value?.let { active ->
+                if (active.persona?.id == saved.id) {
+                    _activeRoleplaySession.value = active.copy(persona = saved)
+                    needsEngineResync = true
+                }
+            }
+            _uiState.update { it.copy(statusBanner = "Saved persona \"${saved.name}\"") }
+        }
+    }
+
+    fun setDefaultRoleplayPersona(personaId: String) {
+        viewModelScope.launch {
+            roleplayRepository.setDefaultPersona(personaId)
+            _uiState.update { it.copy(statusBanner = "Updated default persona") }
+        }
+    }
+
+    fun deleteRoleplayPersona(personaId: String) {
+        viewModelScope.launch {
+            roleplayRepository.deletePersona(personaId)
+            _uiState.update { it.copy(statusBanner = "Persona deleted") }
+        }
+    }
+
+    fun startRoleplaySession(
+        character: RoleplayCharacter,
+        personaId: String? = null,
+        presetId: String? = null,
+        onSessionReady: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            generationJob?.cancel()
+            lastTurnImageAttachment = null
+            engineCoordinator.resetSession()
+            val persona = roleplayRepository.getPersona(personaId)
+            val preset = roleplayRepository.getPromptPreset(presetId ?: character.defaultPromptPresetId)
+            val thread = roleplayRepository.startRoleplaySession(
+                character = character,
+                persona = persona,
+                preset = preset,
+                modelId = activeModelEntry.value?.id,
+                modelName = activeModelEntry.value?.displayName
+            )
+            loadThreadIntoUi(thread)
+            refreshMemoryStatsNow()
+            onSessionReady()
+        }
+    }
+
+    fun openRoleplaySession(threadId: String, onSessionReady: () -> Unit = {}) {
+        viewModelScope.launch {
+            val thread = chatHistoryRepository.getThread(threadId) ?: return@launch
+            generationJob?.cancel()
+            lastTurnImageAttachment = null
+            engineCoordinator.resetSession()
+            loadThreadIntoUi(thread)
+            if (needsEngineResync) {
+                val restored = engineCoordinator.loadSessionState(engineStateFile(thread.id).absolutePath)
+                if (restored) needsEngineResync = false
+            }
+            refreshMemoryStatsNow()
+            onSessionReady()
+        }
+    }
+
+    fun deleteRoleplaySession(threadId: String) {
+        viewModelScope.launch {
+            val wasActive = _uiState.value.activeThreadId == threadId
+            chatHistoryRepository.deleteThread(threadId)
+            runCatching { engineStateFile(threadId).delete() }
+            if (wasActive) {
+                ensureStandardWorkbenchThread()
+            }
+            _uiState.update { it.copy(statusBanner = "Roleplay session deleted") }
+        }
+    }
+
+    fun updateActiveRoleplaySession(
+        personaId: String?,
+        promptPresetId: String?,
+        sceneNote: String
+    ) {
+        val active = _activeRoleplaySession.value ?: return
+        viewModelScope.launch {
+            roleplayRepository.updateSessionRoleplaySettings(
+                threadId = active.threadId,
+                personaId = personaId,
+                promptPresetId = promptPresetId,
+                sceneNote = sceneNote
+            )
+            val resolvedPersona = roleplayRepository.getPersona(personaId)
+            val resolvedPreset = roleplayRepository.getPromptPreset(promptPresetId)
+            _activeRoleplaySession.value = active.copy(
+                persona = resolvedPersona,
+                promptPreset = resolvedPreset,
+                sceneNote = sceneNote.trim()
+            )
+            invalidateEngineStateForActiveThread()
+            engineCoordinator.resetSession()
+            needsEngineResync = true
+            _uiState.update { it.copy(statusBanner = "Updated scene settings") }
+        }
+    }
+
+    fun editRoleplayMessageInPlace(messageId: String, newText: String) {
+        val clean = newText.trim()
+        val threadId = _uiState.value.activeThreadId ?: return
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            chatHistoryRepository.updateMessageText(threadId, messageId, clean)
+            invalidateEngineStateForActiveThread()
+            engineCoordinator.resetSession()
+            needsEngineResync = true
+            _uiState.update { state ->
+                val updated = state.messages.map { m ->
+                    if (m.id == messageId) m.copy(text = clean) else m
+                }
+                state.copy(
+                    messages = updated,
+                    estimatedContextTokens = estimateTokenCount(updated)
+                )
+            }
+        }
+    }
+
+    fun continueRoleplayResponse() {
+        val active = _activeRoleplaySession.value ?: return
+        if (engineState.value !is EngineLifecycleState.Ready) {
+            _uiState.update { it.copy(statusBanner = "Load a local model from the Vault before continuing.") }
+            return
+        }
+        sendPrompt("((Continue the scene from ${active.character.name}'s perspective without repeating earlier lines.))")
     }
 
     // VoiceController is application-scoped; releasing it here would tear down TTS for the

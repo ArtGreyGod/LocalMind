@@ -43,7 +43,7 @@ data class WorkspaceEntity(
             onDelete = ForeignKey.SET_NULL
         )
     ],
-    indices = [Index("workspaceId"), Index("updatedAtMillis")]
+    indices = [Index("workspaceId"), Index("updatedAtMillis"), Index("roleplayCharacterId")]
 )
 data class ChatThreadEntity(
     @PrimaryKey val id: String,
@@ -57,6 +57,10 @@ data class ChatThreadEntity(
     // Rolling model-generated summary of turns below the trim boundary (conversation memory).
     val memorySummary: String? = null,
     val summaryUntilTurnOrder: Int = 0,
+    val roleplayCharacterId: String? = null,
+    val roleplayPersonaId: String? = null,
+    val roleplayPromptPresetId: String? = null,
+    val roleplaySceneNote: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
@@ -161,6 +165,52 @@ data class PromptTemplateEntity(
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "roleplay_characters")
+data class RoleplayCharacterEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val tagline: String = "",
+    val avatarPath: String? = null,
+    val description: String = "",
+    val personality: String = "",
+    val scenario: String = "",
+    val firstMessage: String = "",
+    val alternateGreetingsJson: String = "[]",
+    val exampleDialogue: String = "",
+    val systemPromptOverride: String = "",
+    val postHistoryInstructions: String = "",
+    val defaultPromptPresetId: String? = null,
+    val tagsJson: String = "[]",
+    val creator: String = "",
+    val isStarter: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "roleplay_prompt_presets")
+data class RoleplayPromptPresetEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val systemPrompt: String,
+    val postHistoryInstructions: String = "",
+    val isBuiltIn: Boolean = false,
+    val isDefault: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "roleplay_personas")
+data class RoleplayPersonaEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val avatarPath: String? = null,
+    val description: String = "",
+    val isDefault: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface WorkspaceDao {
     @Query("SELECT * FROM workspaces ORDER BY isDefault DESC, updatedAtMillis DESC")
@@ -187,10 +237,16 @@ interface ChatThreadDao {
     @Query("SELECT * FROM chat_threads ORDER BY isPinned DESC, updatedAtMillis DESC")
     fun observeAll(): Flow<List<ChatThreadEntity>>
 
+    @Query("SELECT * FROM chat_threads WHERE roleplayCharacterId IS NULL ORDER BY isPinned DESC, updatedAtMillis DESC")
+    fun observeStandardThreads(): Flow<List<ChatThreadEntity>>
+
+    @Query("SELECT * FROM chat_threads WHERE roleplayCharacterId IS NOT NULL ORDER BY updatedAtMillis DESC")
+    fun observeRoleplayThreads(): Flow<List<ChatThreadEntity>>
+
     @Query("SELECT * FROM chat_threads WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ChatThreadEntity?
 
-    @Query("SELECT * FROM chat_threads WHERE isArchived = 0 ORDER BY isPinned DESC, updatedAtMillis DESC LIMIT 1")
+    @Query("SELECT * FROM chat_threads WHERE isArchived = 0 AND roleplayCharacterId IS NULL ORDER BY isPinned DESC, updatedAtMillis DESC LIMIT 1")
     suspend fun getMostRecentActive(): ChatThreadEntity?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -219,8 +275,22 @@ interface ChatThreadDao {
     )
     suspend fun setMemorySummary(id: String, summary: String?, untilTurn: Int, updatedAt: Long)
 
+    @Query(
+        "UPDATE chat_threads SET roleplayPersonaId = :personaId, roleplayPromptPresetId = :presetId, roleplaySceneNote = :sceneNote, updatedAtMillis = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateRoleplaySettings(
+        id: String,
+        personaId: String?,
+        presetId: String?,
+        sceneNote: String?,
+        updatedAt: Long
+    )
+
     @Query("DELETE FROM chat_threads WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM chat_threads WHERE roleplayCharacterId = :characterId")
+    suspend fun deleteByRoleplayCharacterId(characterId: String)
 }
 
 @Dao
@@ -247,6 +317,9 @@ interface ChatMessageDao {
         isInterrupted: Boolean,
         timestampMillis: Long
     )
+
+    @Query("UPDATE chat_messages SET text = :text, timestampMillis = :timestampMillis WHERE id = :id")
+    suspend fun updateMessageText(id: String, text: String, timestampMillis: Long)
 
     @Query("UPDATE chat_messages SET isActiveBranch = 0 WHERE threadId = :threadId AND branchGroupId = :groupId")
     suspend fun deactivateBranchesInGroup(threadId: String, groupId: String)
@@ -330,6 +403,96 @@ interface PromptTemplateDao {
     suspend fun deleteCustom(id: String)
 }
 
+@Dao
+interface RoleplayCharacterDao {
+    @Query("SELECT * FROM roleplay_characters ORDER BY updatedAtMillis DESC, createdAtMillis DESC")
+    fun observeAll(): Flow<List<RoleplayCharacterEntity>>
+
+    @Query("SELECT * FROM roleplay_characters WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): RoleplayCharacterEntity?
+
+    @Query("SELECT COUNT(*) FROM roleplay_characters")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(character: RoleplayCharacterEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(characters: List<RoleplayCharacterEntity>)
+
+    @Query("DELETE FROM roleplay_characters WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface RoleplayPromptPresetDao {
+    @Query("SELECT * FROM roleplay_prompt_presets ORDER BY isDefault DESC, isBuiltIn DESC, updatedAtMillis DESC")
+    fun observeAll(): Flow<List<RoleplayPromptPresetEntity>>
+
+    @Query("SELECT * FROM roleplay_prompt_presets WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): RoleplayPromptPresetEntity?
+
+    @Query("SELECT * FROM roleplay_prompt_presets WHERE isDefault = 1 LIMIT 1")
+    suspend fun getDefault(): RoleplayPromptPresetEntity?
+
+    @Query("SELECT COUNT(*) FROM roleplay_prompt_presets")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(preset: RoleplayPromptPresetEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(presets: List<RoleplayPromptPresetEntity>)
+
+    @Query("UPDATE roleplay_prompt_presets SET isDefault = 0")
+    suspend fun clearDefaultFlag()
+
+    @Query("UPDATE roleplay_prompt_presets SET isDefault = 1, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun markDefault(id: String, updatedAt: Long)
+
+    @Transaction
+    suspend fun setDefault(id: String, updatedAt: Long) {
+        clearDefaultFlag()
+        markDefault(id, updatedAt)
+    }
+
+    @Query("DELETE FROM roleplay_prompt_presets WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface RoleplayPersonaDao {
+    @Query("SELECT * FROM roleplay_personas ORDER BY isDefault DESC, updatedAtMillis DESC")
+    fun observeAll(): Flow<List<RoleplayPersonaEntity>>
+
+    @Query("SELECT * FROM roleplay_personas WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): RoleplayPersonaEntity?
+
+    @Query("SELECT * FROM roleplay_personas WHERE isDefault = 1 LIMIT 1")
+    suspend fun getDefault(): RoleplayPersonaEntity?
+
+    @Query("SELECT COUNT(*) FROM roleplay_personas")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(persona: RoleplayPersonaEntity)
+
+    @Query("UPDATE roleplay_personas SET isDefault = 0")
+    suspend fun clearDefaultFlag()
+
+    @Query("UPDATE roleplay_personas SET isDefault = 1, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun markDefault(id: String, updatedAt: Long)
+
+    @Transaction
+    suspend fun setDefault(id: String, updatedAt: Long) {
+        clearDefaultFlag()
+        markDefault(id, updatedAt)
+    }
+
+    @Query("DELETE FROM roleplay_personas WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
 @Database(
     entities = [
         WorkspaceEntity::class,
@@ -338,9 +501,12 @@ interface PromptTemplateDao {
         ChatMessageFtsEntity::class,
         IndexedDocumentEntity::class,
         DocumentChunkEntity::class,
-        PromptTemplateEntity::class
+        PromptTemplateEntity::class,
+        RoleplayCharacterEntity::class,
+        RoleplayPromptPresetEntity::class,
+        RoleplayPersonaEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class LocalMindDatabase : RoomDatabase() {
@@ -349,6 +515,9 @@ abstract class LocalMindDatabase : RoomDatabase() {
     abstract fun chatMessageDao(): ChatMessageDao
     abstract fun documentDao(): DocumentDao
     abstract fun promptTemplateDao(): PromptTemplateDao
+    abstract fun roleplayCharacterDao(): RoleplayCharacterDao
+    abstract fun roleplayPromptPresetDao(): RoleplayPromptPresetDao
+    abstract fun roleplayPersonaDao(): RoleplayPersonaDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -427,13 +596,50 @@ abstract class LocalMindDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chat_threads ADD COLUMN roleplayCharacterId TEXT")
+                db.execSQL("ALTER TABLE chat_threads ADD COLUMN roleplayPersonaId TEXT")
+                db.execSQL("ALTER TABLE chat_threads ADD COLUMN roleplayPromptPresetId TEXT")
+                db.execSQL("ALTER TABLE chat_threads ADD COLUMN roleplaySceneNote TEXT")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_chat_threads_roleplayCharacterId` ON `chat_threads` (`roleplayCharacterId`)"
+                )
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `roleplay_characters` (" +
+                        "`id` TEXT NOT NULL, `name` TEXT NOT NULL, `tagline` TEXT NOT NULL, " +
+                        "`avatarPath` TEXT, `description` TEXT NOT NULL, `personality` TEXT NOT NULL, " +
+                        "`scenario` TEXT NOT NULL, `firstMessage` TEXT NOT NULL, " +
+                        "`alternateGreetingsJson` TEXT NOT NULL, `exampleDialogue` TEXT NOT NULL, " +
+                        "`systemPromptOverride` TEXT NOT NULL, `postHistoryInstructions` TEXT NOT NULL, " +
+                        "`defaultPromptPresetId` TEXT, `tagsJson` TEXT NOT NULL, `creator` TEXT NOT NULL, " +
+                        "`isStarter` INTEGER NOT NULL, `createdAtMillis` INTEGER NOT NULL, " +
+                        "`updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `roleplay_prompt_presets` (" +
+                        "`id` TEXT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, " +
+                        "`systemPrompt` TEXT NOT NULL, `postHistoryInstructions` TEXT NOT NULL, " +
+                        "`isBuiltIn` INTEGER NOT NULL, `isDefault` INTEGER NOT NULL, " +
+                        "`createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `roleplay_personas` (" +
+                        "`id` TEXT NOT NULL, `name` TEXT NOT NULL, `avatarPath` TEXT, " +
+                        "`description` TEXT NOT NULL, `isDefault` INTEGER NOT NULL, " +
+                        "`createdAtMillis` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+            }
+        }
+
         fun create(context: Context): LocalMindDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 LocalMindDatabase::class.java,
                 "localmind_studio.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
 

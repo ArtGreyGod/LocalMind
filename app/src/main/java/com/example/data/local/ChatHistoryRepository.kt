@@ -53,7 +53,7 @@ class ChatHistoryRepository(
     private val documentDao = database.documentDao()
 
     val workspaces: Flow<List<WorkspaceEntity>> = workspaceDao.observeAll()
-    val threads: Flow<List<ChatThreadEntity>> = threadDao.observeAll()
+    val threads: Flow<List<ChatThreadEntity>> = threadDao.observeStandardThreads()
     val customTemplates: Flow<List<PromptTemplateEntity>> = templateDao.observeAll()
 
     fun observeMessagesForThread(threadId: String): Flow<List<ChatMessageEntity>> =
@@ -308,6 +308,12 @@ class ChatHistoryRepository(
 
     suspend fun deleteMessage(messageId: String) {
         messageDao.deleteById(messageId)
+    }
+
+    suspend fun updateMessageText(threadId: String, messageId: String, newText: String) {
+        val now = System.currentTimeMillis()
+        messageDao.updateMessageText(messageId, newText, now)
+        threadDao.touchUpdatedAt(threadId, now)
     }
 
     suspend fun deleteFromTurnOrder(threadId: String, fromTurnOrder: Int) {

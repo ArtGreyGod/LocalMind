@@ -9,6 +9,7 @@ import com.example.data.engine.LlamaCppEngineImpl
 import com.example.data.hub.HuggingFaceHubRepository
 import com.example.data.local.ChatHistoryRepository
 import com.example.data.local.LocalMindDatabase
+import com.example.data.local.RoleplayRepository
 import com.example.data.media.ImagePreprocessor
 import com.example.data.rag.LocalRagRepository
 import com.example.data.storage.LocalModelRepository
@@ -32,6 +33,9 @@ class LocalMindApplication : Application(), ComponentCallbacks2 {
     lateinit var chatHistoryRepository: ChatHistoryRepository
         private set
 
+    lateinit var roleplayRepository: RoleplayRepository
+        private set
+
     lateinit var localRagRepository: LocalRagRepository
         private set
 
@@ -51,6 +55,7 @@ class LocalMindApplication : Application(), ComponentCallbacks2 {
         preferencesRepository = PreferencesRepository(this)
         database = LocalMindDatabase.create(this)
         chatHistoryRepository = ChatHistoryRepository(database)
+        roleplayRepository = RoleplayRepository(this, database)
         localRagRepository = LocalRagRepository(this, database)
         huggingFaceHubRepository = HuggingFaceHubRepository(this, modelRepository)
         voiceController = VoiceController(this)

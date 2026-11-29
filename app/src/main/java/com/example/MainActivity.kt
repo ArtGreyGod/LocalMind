@@ -80,6 +80,8 @@ import com.example.ui.components.ModelCompareSheet
 import com.example.ui.components.TelemetryAndTuningSheet
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ModelManagerScreen
+import com.example.ui.screens.RoleplayChatScreen
+import com.example.ui.screens.RoleplayHubScreen
 import com.example.ui.screens.ThreadsHubScreen
 import com.example.ui.theme.LocalMindTheme
 import com.example.ui.theme.LocalSemanticColors
@@ -97,12 +99,20 @@ object WorkbenchRoute
 object ThreadsRoute
 
 @Serializable
+object RoleplayRoute
+
+@Serializable
+object RoleplayChatRoute
+
+@Serializable
 object VaultRoute
 
 private fun NavDestination?.spatialOrder(): Int = when {
     this?.hasRoute<ThreadsRoute>() == true -> -1
     this?.hasRoute<WorkbenchRoute>() == true -> 0
-    this?.hasRoute<VaultRoute>() == true -> 1
+    this?.hasRoute<RoleplayRoute>() == true -> 1
+    this?.hasRoute<RoleplayChatRoute>() == true -> 2
+    this?.hasRoute<VaultRoute>() == true -> 3
     else -> 0
 }
 
@@ -293,6 +303,11 @@ fun LocalMindRootScreen(
     val modelBenchmarks by viewModel.modelBenchmarks.collectAsStateWithLifecycle()
     val benchmarkingModelId by viewModel.benchmarkingModelId.collectAsStateWithLifecycle()
     val compareState by viewModel.compareState.collectAsStateWithLifecycle()
+    val roleplayCharacters by viewModel.roleplayCharacters.collectAsStateWithLifecycle()
+    val roleplayPromptPresets by viewModel.roleplayPromptPresets.collectAsStateWithLifecycle()
+    val roleplayPersonas by viewModel.roleplayPersonas.collectAsStateWithLifecycle()
+    val roleplaySessions by viewModel.roleplaySessions.collectAsStateWithLifecycle()
+    val activeRoleplaySession by viewModel.activeRoleplaySession.collectAsStateWithLifecycle()
 
     val reducedMotion = rememberPrefersReducedMotion()
     val semantic = LocalSemanticColors.current
@@ -303,7 +318,15 @@ fun LocalMindRootScreen(
     val currentDest = backStackEntry?.destination
     val isWorkbenchSelected = currentDest?.hasRoute<WorkbenchRoute>() ?: true
     val isThreadsSelected = currentDest?.hasRoute<ThreadsRoute>() ?: false
+    val isRoleplaySelected = (currentDest?.hasRoute<RoleplayRoute>() ?: false) ||
+        (currentDest?.hasRoute<RoleplayChatRoute>() ?: false)
     val isVaultSelected = currentDest?.hasRoute<VaultRoute>() ?: false
+
+    LaunchedEffect(isWorkbenchSelected) {
+        if (isWorkbenchSelected) {
+            viewModel.ensureStandardWorkbenchThread()
+        }
+    }
 
     var showTelemetrySheet by rememberSaveable { mutableStateOf(false) }
     var showCompareSheet by rememberSaveable { mutableStateOf(false) }
@@ -375,6 +398,9 @@ fun LocalMindRootScreen(
     }
 
     val navigateToRoute: (Any) -> Unit = { route ->
+        if (route == WorkbenchRoute || route == ThreadsRoute) {
+            viewModel.ensureStandardWorkbenchThread()
+        }
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -478,6 +504,27 @@ fun LocalMindRootScreen(
                             },
                             colors = railItemColors,
                             modifier = Modifier.testTag("rail_threads")
+                        )
+                        NavigationRailItem(
+                            selected = isRoleplaySelected,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                navigateToRoute(RoleplayRoute)
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = LocalMindIcons.AutoAwesome,
+                                    contentDescription = null
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.nav_roleplay),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = railItemColors,
+                            modifier = Modifier.testTag("rail_roleplay")
                         )
                         NavigationRailItem(
                             selected = isVaultSelected,
@@ -605,6 +652,7 @@ fun LocalMindRootScreen(
                                 onStopVoiceDictation = viewModel::stopVoiceDictation,
                                 onToggleReadAloud = viewModel::toggleReadAloud,
                                 onOpenThreadsHub = { navigateToRoute(ThreadsRoute) },
+                                onOpenRoleplay = { navigateToRoute(RoleplayRoute) },
                                 onDismissMemoryWarning = viewModel::dismissMemoryPressureWarning,
                                 onTrimContextFromMemoryWarning = viewModel::trimContextFromMemoryWarning,
                                 onUnloadFromMemoryWarning = viewModel::unloadFromMemoryWarning,
@@ -635,6 +683,72 @@ fun LocalMindRootScreen(
                                 onExportThread = viewModel::exportThreadJson,
                                 onImportThread = viewModel::importThreadJson,
                                 onSearchMessages = viewModel::searchThreadMessages
+                            )
+                        }
+
+                        composable<RoleplayRoute> {
+                            RoleplayHubScreen(
+                                characters = roleplayCharacters,
+                                promptPresets = roleplayPromptPresets,
+                                personas = roleplayPersonas,
+                                sessions = roleplaySessions,
+                                onStartRoleplay = { character ->
+                                    viewModel.startRoleplaySession(character) {
+                                        navController.navigate(RoleplayChatRoute) {
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
+                                onOpenSession = { threadId ->
+                                    viewModel.openRoleplaySession(threadId) {
+                                        navController.navigate(RoleplayChatRoute) {
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
+                                onDeleteSession = viewModel::deleteRoleplaySession,
+                                onSaveCharacter = viewModel::saveRoleplayCharacter,
+                                onDuplicateCharacter = viewModel::duplicateRoleplayCharacter,
+                                onDeleteCharacter = viewModel::deleteRoleplayCharacter,
+                                onImportCardUri = viewModel::importRoleplayCardUri,
+                                onExportCardToUri = viewModel::exportRoleplayCardToUri,
+                                onSavePromptPreset = viewModel::saveRoleplayPromptPreset,
+                                onSetDefaultPromptPreset = viewModel::setDefaultRoleplayPromptPreset,
+                                onDeletePromptPreset = viewModel::deleteRoleplayPromptPreset,
+                                onRestoreStarterPrompts = viewModel::restoreStarterRoleplayPrompts,
+                                onSavePersona = viewModel::saveRoleplayPersona,
+                                onSetDefaultPersona = viewModel::setDefaultRoleplayPersona,
+                                onDeletePersona = viewModel::deleteRoleplayPersona,
+                                onBackToWorkbench = { navigateToRoute(WorkbenchRoute) }
+                            )
+                        }
+
+                        composable<RoleplayChatRoute> {
+                            RoleplayChatScreen(
+                                session = activeRoleplaySession,
+                                uiState = uiState,
+                                engineState = engineState,
+                                activeModel = activeModel,
+                                personas = roleplayPersonas,
+                                promptPresets = roleplayPromptPresets,
+                                onSendPrompt = viewModel::sendPrompt,
+                                onContinueResponse = viewModel::continueRoleplayResponse,
+                                onStopGeneration = viewModel::stopGeneration,
+                                onRegenerateLastResponse = viewModel::regenerateLastResponse,
+                                onSelectBranch = viewModel::selectMessageBranch,
+                                onEditMessageInPlace = viewModel::editRoleplayMessageInPlace,
+                                onDeleteMessage = viewModel::deleteMessage,
+                                onToggleThinking = viewModel::toggleThinking,
+                                onUpdateSceneSettings = viewModel::updateActiveRoleplaySession,
+                                onSaveCharacter = viewModel::saveRoleplayCharacter,
+                                onOpenModelVault = { navigateToRoute(VaultRoute) },
+                                onOpenTelemetrySheet = { showTelemetrySheet = true },
+                                onShowStatusBanner = viewModel::showStatusBanner,
+                                onBackToRoleplayHub = {
+                                    if (!navController.popBackStack()) {
+                                        navigateToRoute(RoleplayRoute)
+                                    }
+                                }
                             )
                         }
 

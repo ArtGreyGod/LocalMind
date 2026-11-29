@@ -187,6 +187,7 @@ fun ChatScreen(
     onStopVoiceDictation: () -> Unit = {},
     onToggleReadAloud: (String, String) -> Unit = { _, _ -> },
     onOpenThreadsHub: () -> Unit = {},
+    onOpenRoleplay: () -> Unit = {},
     onDismissMemoryWarning: () -> Unit = {},
     onTrimContextFromMemoryWarning: () -> Unit = {},
     onUnloadFromMemoryWarning: () -> Unit = {},
@@ -553,6 +554,7 @@ fun ChatScreen(
                 canTrimContext = canTrimContext,
                 onTrimContextClick = { showTrimConfirmDialog = true },
                 onOpenThreadsHub = onOpenThreadsHub,
+                onOpenRoleplay = onOpenRoleplay,
                 onOpenModelVault = onOpenModelVault,
                 onResetConversation = onResetConversation,
                 onOpenTelemetrySheet = onOpenTelemetrySheet
@@ -1428,6 +1430,7 @@ private fun FloatingThreadTopBar(
     canTrimContext: Boolean,
     onTrimContextClick: () -> Unit,
     onOpenThreadsHub: () -> Unit,
+    onOpenRoleplay: () -> Unit,
     onOpenModelVault: () -> Unit,
     onResetConversation: () -> Unit,
     onOpenTelemetrySheet: () -> Unit,
@@ -1491,6 +1494,17 @@ private fun FloatingThreadTopBar(
                     contentDescription = stringResource(R.string.btn_open_threads),
                     iconSize = 20.dp,
                     modifier = Modifier.testTag("nav_threads")
+                )
+
+                FloatingCircleButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenRoleplay()
+                    },
+                    icon = LocalMindIcons.AutoAwesome,
+                    contentDescription = stringResource(R.string.btn_open_roleplay),
+                    iconSize = 20.dp,
+                    modifier = Modifier.testTag("nav_roleplay")
                 )
 
                 // Center floating active model / Vault pill

@@ -3,11 +3,13 @@
     <string name="nav_chat">Workbench</string>
     <string name="nav_models">Model Vault</string>
     <string name="nav_threads">Threads</string>
+    <string name="nav_roleplay">Roleplay</string>
     <string name="hero_image_desc">LocalMind on-device neural processor core</string>
     <string name="empty_chat_title">On-Device AI Workbench</string>
     <string name="empty_chat_subtitle">100% private offline inference with LiteRT-LM and llama.cpp (GGUF + mmproj). Load a local model to begin.</string>
     <string name="btn_open_vault">Open Model Vault</string>
     <string name="btn_open_threads">Switch chats &amp; workspaces</string>
+    <string name="btn_open_roleplay">Open Roleplay Studio</string>
     <string name="btn_import_model">Import Model</string>
     <string name="btn_pair_mmproj">Pair mmproj</string>
     <string name="btn_load_model">Load</string>
