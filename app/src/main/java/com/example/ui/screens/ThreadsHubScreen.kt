@@ -6,9 +6,13 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -419,38 +423,68 @@ fun ThreadsHubScreen(
                                     label = "archivedFilterBorder"
                                 )
 
-                                Surface(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showArchived = !showArchived
-                                    },
-                                    interactionSource = filterInteraction,
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = filterBg,
-                                    contentColor = filterFg,
-                                    border = BorderStroke(1.dp, filterBorder),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .pressScale(filterInteraction, pressedScale = 0.94f)
-                                        .testTag("toggle_archived_filter")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    AnimatedContent(
-                                        targetState = if (showArchived) "Archived" else "Active",
-                                        transitionSpec = {
-                                            if (reducedMotion) {
-                                                EnterTransition.None togetherWith ExitTransition.None
-                                            } else {
-                                                fadeIn(tween(MotionTokens.DurationQuickMs)) togetherWith
-                                                    fadeOut(tween(MotionTokens.DurationQuickMs))
-                                            }
+                                    val importInteraction = remember { MutableInteractionSource() }
+                                    Surface(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            importThreadLauncher.launch(arrayOf("application/json"))
                                         },
-                                        label = "archivedFilterText"
-                                    ) { label ->
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                        )
+                                        interactionSource = importInteraction,
+                                        shape = CircleShape,
+                                        color = semantic.floatingSurface,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .pressScale(importInteraction, pressedScale = 0.92f)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = LocalMindIcons.FolderOpen,
+                                                contentDescription = "Import thread JSON backup",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showArchived = !showArchived
+                                        },
+                                        interactionSource = filterInteraction,
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = filterBg,
+                                        contentColor = filterFg,
+                                        border = BorderStroke(1.dp, filterBorder),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .pressScale(filterInteraction, pressedScale = 0.94f)
+                                            .testTag("toggle_archived_filter")
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = if (showArchived) "Archived" else "Active",
+                                            transitionSpec = {
+                                                if (reducedMotion) {
+                                                    EnterTransition.None togetherWith ExitTransition.None
+                                                } else {
+                                                    fadeIn(tween(MotionTokens.DurationQuickMs)) togetherWith
+                                                        fadeOut(tween(MotionTokens.DurationQuickMs))
+                                                }
+                                            },
+                                            label = "archivedFilterText"
+                                        ) { label ->
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -892,27 +926,62 @@ fun ThreadsHubScreen(
                     itemVerticalPadding = 8.dp
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     AnimatedVisibility(
                         visible = pagerState.currentPage == HubTab.THREADS.ordinal,
-                        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(150)),
-                        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(110))
+                        enter = if (reducedMotion) EnterTransition.None else (
+                            expandHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 320,
+                                    easing = MotionTokens.EaseInOutStrong
+                                ),
+                                expandFrom = Alignment.End
+                            ) + fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = 220,
+                                    delayMillis = 70,
+                                    easing = MotionTokens.EaseInOutStrong
+                                )
+                            ) + scaleIn(
+                                initialScale = 0.84f,
+                                animationSpec = tween(
+                                    durationMillis = 300,
+                                    easing = MotionTokens.EaseInOutStrong
+                                )
+                            )
+                        ),
+                        exit = if (reducedMotion) ExitTransition.None else (
+                            shrinkHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 300,
+                                    easing = MotionTokens.EaseInOutStrong
+                                ),
+                                shrinkTowards = Alignment.End
+                            ) + fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 170,
+                                    easing = MotionTokens.EaseInOutStrong
+                                )
+                            ) + scaleOut(
+                                targetScale = 0.84f,
+                                animationSpec = tween(
+                                    durationMillis = 220,
+                                    easing = MotionTokens.EaseInOutStrong
+                                )
+                            )
+                        )
                     ) {
-                        FloatingCircleButton(
-                            onClick = { importThreadLauncher.launch(arrayOf("application/json")) },
-                            icon = LocalMindIcons.AddPhotoAlternate,
-                            contentDescription = "Import thread JSON backup",
-                            iconSize = 20.dp
-                        )
-                        FloatingCircleButton(
-                            onClick = {
-                                searchOpen = !searchOpen
-                                if (!searchOpen) searchQuery = ""
-                            },
-                            icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search threads",
-                            iconSize = 20.dp
-                        )
+                        Box(modifier = Modifier.padding(end = 8.dp)) {
+                            FloatingCircleButton(
+                                onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) searchQuery = ""
+                                },
+                                icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = "Search threads",
+                                iconSize = 20.dp
+                            )
+                        }
                     }
                     FloatingCircleButton(
                         onClick = {

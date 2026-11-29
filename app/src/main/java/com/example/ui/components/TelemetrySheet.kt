@@ -46,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -106,7 +107,10 @@ fun TelemetryAndTuningSheet(
     appLockEnabled: Boolean = false,
     onSetAppLock: (Boolean) -> Unit = {},
     nativeDiagnostics: String? = null,
-    onRefreshDiagnostics: () -> Unit = {}
+    onRefreshDiagnostics: () -> Unit = {},
+    activeModelName: String? = null,
+    hasCustomModelProfile: Boolean = false,
+    onResetModelProfile: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val semantic = LocalSemanticColors.current
@@ -178,6 +182,64 @@ fun TelemetryAndTuningSheet(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
+                if (!activeModelName.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("active_model_profile_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = LocalMindIcons.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Active Profile • $activeModelName",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (hasCustomModelProfile) {
+                                        "Custom settings auto-saved per model"
+                                    } else {
+                                        "Smart defaults — edits auto-save for this model"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (hasCustomModelProfile) {
+                                TextButton(
+                                    onClick = onResetModelProfile,
+                                    modifier = Modifier.testTag("reset_model_profile_button")
+                                ) {
+                                    Text(
+                                        text = "Reset",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Runtime Telemetry Section
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionCaption(text = "Runtime")

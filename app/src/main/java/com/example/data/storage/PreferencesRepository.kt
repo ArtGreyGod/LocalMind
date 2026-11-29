@@ -10,9 +10,13 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.engine.HardwareAccelerator
+import com.example.domain.model.ModelBenchmarkResult
+import com.example.domain.model.ModelTuningProfile
 import com.example.ui.viewmodel.InferenceTuningConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "localmind_preferences"
@@ -70,10 +74,18 @@ data class PersistedAppSettings(
     val semanticRetrievalEnabled: Boolean = false,
     val embeddingModelId: String? = null,
     // Biometric app lock
-    val appLockEnabled: Boolean = false
+    val appLockEnabled: Boolean = false,
+    // Smart Model Management: per-model saved tuning profiles & benchmark results
+    val modelProfiles: Map<String, ModelTuningProfile> = emptyMap(),
+    val modelBenchmarks: Map<String, ModelBenchmarkResult> = emptyMap()
 )
 
 class PreferencesRepository(private val context: Context) {
+
+    private val smmJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     private object Keys {
         val preferredAccelerator = stringPreferencesKey("preferred_accelerator")
@@ -94,6 +106,8 @@ class PreferencesRepository(private val context: Context) {
         val semanticRetrievalEnabled = booleanPreferencesKey("semantic_retrieval_enabled")
         val embeddingModelId = stringPreferencesKey("embedding_model_id")
         val appLockEnabled = booleanPreferencesKey("app_lock_enabled")
+        val modelProfilesJson = stringPreferencesKey("model_tuning_profiles_json")
+        val modelBenchmarksJson = stringPreferencesKey("model_benchmarks_json")
     }
 
     val settings: Flow<PersistedAppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -105,6 +119,14 @@ class PreferencesRepository(private val context: Context) {
         val theme = prefs[Keys.themeMode]?.let { name ->
             runCatching { AppThemeMode.valueOf(name) }.getOrNull()
         } ?: AppThemeMode.SYSTEM
+
+        val profiles = prefs[Keys.modelProfilesJson]?.let { raw ->
+            runCatching { smmJson.decodeFromString<Map<String, ModelTuningProfile>>(raw) }.getOrNull()
+        } ?: emptyMap()
+
+        val benchmarks = prefs[Keys.modelBenchmarksJson]?.let { raw ->
+            runCatching { smmJson.decodeFromString<Map<String, ModelBenchmarkResult>>(raw) }.getOrNull()
+        } ?: emptyMap()
 
         PersistedAppSettings(
             tuning = InferenceTuningConfig(
@@ -126,7 +148,9 @@ class PreferencesRepository(private val context: Context) {
             lastLoadedModelId = prefs[Keys.lastLoadedModelId],
             semanticRetrievalEnabled = prefs[Keys.semanticRetrievalEnabled] ?: false,
             embeddingModelId = prefs[Keys.embeddingModelId],
-            appLockEnabled = prefs[Keys.appLockEnabled] ?: false
+            appLockEnabled = prefs[Keys.appLockEnabled] ?: false,
+            modelProfiles = profiles,
+            modelBenchmarks = benchmarks
         )
     }
 
@@ -193,6 +217,48 @@ class PreferencesRepository(private val context: Context) {
     suspend fun saveAppLockEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.appLockEnabled] = enabled
+        }
+    }
+
+    suspend fun saveModelProfile(profile: ModelTuningProfile) {
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.modelProfilesJson]?.let { raw ->
+                runCatching { smmJson.decodeFromString<Map<String, ModelTuningProfile>>(raw) }.getOrNull()
+            } ?: emptyMap()
+            val updated = current + (profile.modelId to profile)
+            prefs[Keys.modelProfilesJson] = smmJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun deleteModelProfile(modelId: String) {
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.modelProfilesJson]?.let { raw ->
+                runCatching { smmJson.decodeFromString<Map<String, ModelTuningProfile>>(raw) }.getOrNull()
+            } ?: emptyMap()
+            if (current.containsKey(modelId)) {
+                prefs[Keys.modelProfilesJson] = smmJson.encodeToString(current - modelId)
+            }
+        }
+    }
+
+    suspend fun saveModelBenchmark(result: ModelBenchmarkResult) {
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.modelBenchmarksJson]?.let { raw ->
+                runCatching { smmJson.decodeFromString<Map<String, ModelBenchmarkResult>>(raw) }.getOrNull()
+            } ?: emptyMap()
+            val updated = current + (result.modelId to result)
+            prefs[Keys.modelBenchmarksJson] = smmJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun deleteModelBenchmark(modelId: String) {
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[Keys.modelBenchmarksJson]?.let { raw ->
+                runCatching { smmJson.decodeFromString<Map<String, ModelBenchmarkResult>>(raw) }.getOrNull()
+            } ?: emptyMap()
+            if (current.containsKey(modelId)) {
+                prefs[Keys.modelBenchmarksJson] = smmJson.encodeToString(current - modelId)
+            }
         }
     }
 }

@@ -60,6 +60,9 @@ import com.example.data.hub.HfRepoSummary
 import com.example.data.hub.ModelDownloadTask
 import com.example.ui.components.LocalMindIcons
 import com.example.domain.engine.MemoryStats
+import com.example.domain.model.DeviceFitAssessment
+import com.example.domain.model.DeviceFitTier
+import com.example.domain.model.ModelFitEstimator
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.rememberPrefersReducedMotion
@@ -394,7 +397,7 @@ private fun RepoItemCard(
                         HubFileRow(
                             file = file,
                             task = downloads[file.taskId],
-                            availableRamBytes = memoryStats?.availableDeviceRamBytes ?: 0L,
+                            memoryStats = memoryStats,
                             onDownload = { onDownloadFile(file) },
                             onPause = { onPauseDownload(file.taskId) },
                             onCancel = { onCancelDownload(file.taskId) }
@@ -410,13 +413,15 @@ private fun RepoItemCard(
 private fun HubFileRow(
     file: HfModelFile,
     task: ModelDownloadTask?,
-    availableRamBytes: Long,
+    memoryStats: MemoryStats?,
     onDownload: () -> Unit,
     onPause: () -> Unit,
     onCancel: () -> Unit
 ) {
     val semantic = LocalSemanticColors.current
-    val fitsRam = availableRamBytes <= 0L || (file.sizeBytes * 1.25) <= (availableRamBytes * 0.85)
+    val fit = remember(file.sizeBytes, memoryStats) {
+        ModelFitEstimator.evaluateFileFit(file.sizeBytes, memoryStats)
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -433,19 +438,37 @@ private fun HubFileRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = file.fileName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (fit.tier != DeviceFitTier.UNKNOWN) {
+                            DeviceFitBadge(
+                                fit = fit,
+                                modifier = Modifier.testTag("fit_badge_${file.taskId}")
+                            )
+                        }
+                    }
+                    val estRamSuffix = if (fit.estimatedRuntimeBytes > 0L) {
+                        " · ~${formatHubBytes(fit.estimatedRuntimeBytes)} RAM"
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = file.fileName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                        text = "${file.format.label} · ${file.quantizationLabel} · ${formatHubBytes(file.sizeBytes)}$estRamSuffix",
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                    val ramText = if (fitsRam) "Fits RAM" else "Tight RAM"
-                    Text(
-                        text = "${file.format.label} · ${file.quantizationLabel} · ${formatHubBytes(file.sizeBytes)} · $ramText",
-                        style = MaterialTheme.typography.labelSmall.tabular(),
-                        color = if (fitsRam) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary
                     )
                 }
 
@@ -583,6 +606,34 @@ private fun DownloadProgressCard(
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun DeviceFitBadge(
+    fit: DeviceFitAssessment,
+    modifier: Modifier = Modifier
+) {
+    val semantic = LocalSemanticColors.current
+    val accentColor = when (fit.tier) {
+        DeviceFitTier.SMOOTH -> semantic.liveEmerald
+        DeviceFitTier.TIGHT -> MaterialTheme.colorScheme.tertiary
+        DeviceFitTier.TOO_LARGE -> MaterialTheme.colorScheme.error
+        DeviceFitTier.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = accentColor.copy(alpha = 0.14f),
+        modifier = modifier
+    ) {
+        Text(
+            text = fit.summaryLabel,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = accentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+        )
     }
 }
 

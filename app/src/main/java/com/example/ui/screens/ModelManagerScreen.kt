@@ -13,11 +13,13 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -99,6 +101,8 @@ import com.example.domain.engine.EngineLifecycleState
 import com.example.domain.engine.LocalModelEntry
 import com.example.domain.engine.MemoryStats
 import com.example.domain.engine.ModelFormat
+import com.example.domain.model.ModelBenchmarkResult
+import com.example.domain.model.ModelTuningProfile
 import com.example.ui.components.FloatingCircleButton
 import com.example.ui.components.FloatingPillButton
 import com.example.ui.components.HubDiscoverColumn
@@ -147,7 +151,13 @@ fun ModelManagerScreen(
     onDownloadHubFile: (HfModelFile) -> Unit = {},
     onPauseHubDownload: (String) -> Unit = {},
     onResumeHubDownload: (String) -> Unit = {},
-    onCancelHubDownload: (String) -> Unit = {}
+    onCancelHubDownload: (String) -> Unit = {},
+    modelProfiles: Map<String, ModelTuningProfile> = emptyMap(),
+    modelBenchmarks: Map<String, ModelBenchmarkResult> = emptyMap(),
+    benchmarkingModelId: String? = null,
+    onRunBenchmark: (LocalModelEntry) -> Unit = {},
+    onCancelBenchmark: () -> Unit = {},
+    onOpenCompareSheet: () -> Unit = {}
 ) {
     // SAF picker targets must survive process death (likely while an LLM holds RAM).
     var pendingPairTargetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -424,16 +434,56 @@ fun ModelManagerScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = "INSTALLED",
-                                            style = LocalMindTypography.sectionEyebrow,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = "${filteredModels.size}",
-                                            style = MaterialTheme.typography.labelMedium.tabular(),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "INSTALLED",
+                                                style = LocalMindTypography.sectionEyebrow,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "${filteredModels.size}",
+                                                style = MaterialTheme.typography.labelMedium.tabular(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (models.size >= 2) {
+                                            val compareInteraction = remember { MutableInteractionSource() }
+                                            Surface(
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onOpenCompareSheet()
+                                                },
+                                                interactionSource = compareInteraction,
+                                                shape = RoundedCornerShape(18.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .pressScale(compareInteraction, pressedScale = 0.95f)
+                                                    .testTag("open_compare_sheet_button")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = LocalMindIcons.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.secondary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Compare A/B",
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -458,6 +508,10 @@ fun ModelManagerScreen(
                                             entry = entry,
                                             isLoaded = isLoaded,
                                             isLoading = isLoadingThis,
+                                            hasSavedProfile = entry.id in modelProfiles,
+                                            benchmark = modelBenchmarks[entry.id],
+                                            isBenchmarkingThis = benchmarkingModelId == entry.id,
+                                            anyBenchmarkRunning = benchmarkingModelId != null,
                                             onLoadClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onLoadModel(entry, false)
@@ -469,6 +523,14 @@ fun ModelManagerScreen(
                                             onPairMmprojClick = {
                                                 pendingPairTargetId = entry.id
                                                 mmprojPickerLauncher.launch(arrayOf("*/*"))
+                                            },
+                                            onBenchmarkClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onRunBenchmark(entry)
+                                            },
+                                            onCancelBenchmarkClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onCancelBenchmark()
                                             },
                                             onDeleteClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -624,18 +686,59 @@ fun ModelManagerScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     AnimatedVisibility(
                         visible = pagerState.currentPage == VaultTab.INSTALLED.ordinal && models.isNotEmpty(),
-                        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(150)),
-                        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(110))
-                    ) {
-                        FloatingCircleButton(
-                            onClick = { searchOpen = !searchOpen },
-                            icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search models",
-                            iconSize = 20.dp
+                        enter = if (reducedMotion) EnterTransition.None else (
+                            expandHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 320,
+                                    easing = MotionTokens.EaseInOutStrong
+                                ),
+                                expandFrom = Alignment.End
+                            ) + fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = 220,
+                                    delayMillis = 70,
+                                    easing = MotionTokens.EaseInOutStrong
+                                )
+                            ) + scaleIn(
+                                initialScale = 0.84f,
+                                animationSpec = tween(
+                                    durationMillis = 300,
+                                    easing = MotionTokens.EaseInOutStrong
+                                )
+                            )
+                        ),
+                        exit = if (reducedMotion) ExitTransition.None else (
+                            shrinkHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 300,
+                                    easing = MotionTokens.EaseInOutStrong
+                                ),
+                                shrinkTowards = Alignment.End
+                            ) + fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 170,
+                                    easing = MotionTokens.EaseInOutStrong
+                                )
+                            ) + scaleOut(
+                                targetScale = 0.84f,
+                                animationSpec = tween(
+                                    durationMillis = 220,
+                                    easing = MotionTokens.EaseInOutStrong
+                                )
+                            )
                         )
+                    ) {
+                        Box(modifier = Modifier.padding(end = 8.dp)) {
+                            FloatingCircleButton(
+                                onClick = { searchOpen = !searchOpen },
+                                icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = "Search models",
+                                iconSize = 20.dp
+                            )
+                        }
                     }
                     FloatingCircleButton(
                         onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
@@ -838,14 +941,20 @@ private fun ModelWorkspaceRow(
     entry: LocalModelEntry,
     isLoaded: Boolean,
     isLoading: Boolean,
+    hasSavedProfile: Boolean = false,
+    benchmark: ModelBenchmarkResult? = null,
+    isBenchmarkingThis: Boolean = false,
+    anyBenchmarkRunning: Boolean = false,
     onLoadClick: () -> Unit,
     onUnloadClick: () -> Unit,
     onPairMmprojClick: () -> Unit,
+    onBenchmarkClick: () -> Unit = {},
+    onCancelBenchmarkClick: () -> Unit = {},
     onDeleteClick: () -> Unit
 ) {
     val semantic = LocalSemanticColors.current
     val reducedMotion = rememberPrefersReducedMotion()
-    val pulseAlpha = if (isLoading && !reducedMotion) {
+    val pulseAlpha = if ((isLoading || isBenchmarkingThis) && !reducedMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "modelLoadPulse")
         val anim by infiniteTransition.animateFloat(
             initialValue = 1.0f,
@@ -863,6 +972,7 @@ private fun ModelWorkspaceRow(
 
     val loadInteraction = remember { MutableInteractionSource() }
     val pairInteraction = remember { MutableInteractionSource() }
+    val benchmarkInteraction = remember { MutableInteractionSource() }
     val deleteInteraction = remember { MutableInteractionSource() }
 
     Column(
@@ -879,7 +989,7 @@ private fun ModelWorkspaceRow(
         ) {
             // Minimalist status dot with smooth color transition
             val dotColor by animateColorAsState(
-                targetValue = if (isLoaded || isLoading) semantic.liveEmerald else MaterialTheme.colorScheme.outline,
+                targetValue = if (isLoaded || isLoading || isBenchmarkingThis) semantic.liveEmerald else MaterialTheme.colorScheme.outline,
                 animationSpec = if (reducedMotion) tween(0) else tween(MotionTokens.DurationStandardMs),
                 label = "modelDotColor"
             )
@@ -895,13 +1005,33 @@ private fun ModelWorkspaceRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(
-                    text = entry.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (isLoaded) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = entry.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (isLoaded) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (hasSavedProfile) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.testTag("profile_badge_${entry.id}")
+                        ) {
+                            Text(
+                                text = "Profile",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = buildString {
                         append("${entry.format.label} • ${entry.quantizationLabel} • ${formatBytes(entry.totalFootprintBytes)}")
@@ -917,6 +1047,33 @@ private fun ModelWorkspaceRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (benchmark != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.testTag("benchmark_result_${entry.id}")
+                    ) {
+                        Icon(
+                            imageVector = LocalMindIcons.GraphicEq,
+                            contentDescription = null,
+                            tint = semantic.liveEmerald,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%.1f t/s • %d ms TTFT • %s",
+                                benchmark.decodeTokensPerSec,
+                                benchmark.ttftMs,
+                                benchmark.acceleratorLabel
+                            ),
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = semantic.liveEmerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 if (entry.trainedContextLength != null && entry.trainedContextLength!! < 4096) {
                     Text(
                         text = "Trained context: ${entry.trainedContextLength} tok — higher settings will be clamped",
@@ -1053,6 +1210,60 @@ private fun ModelWorkspaceRow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                onClick = {
+                    if (isBenchmarkingThis) onCancelBenchmarkClick() else onBenchmarkClick()
+                },
+                enabled = isBenchmarkingThis || !anyBenchmarkRunning,
+                interactionSource = benchmarkInteraction,
+                shape = RoundedCornerShape(16.dp),
+                color = if (isBenchmarkingThis) {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (isBenchmarkingThis) semantic.liveEmerald.copy(alpha = 0.65f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .pressScale(benchmarkInteraction)
+                    .testTag("benchmark_model_${entry.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isBenchmarkingThis) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.8.dp,
+                            color = semantic.liveEmerald
+                        )
+                        Text(
+                            text = "Stop",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = semantic.liveEmerald
+                        )
+                    } else {
+                        Icon(
+                            imageVector = LocalMindIcons.GraphicEq,
+                            contentDescription = "Benchmark model",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (benchmark != null) "Re-bench" else "Benchmark",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

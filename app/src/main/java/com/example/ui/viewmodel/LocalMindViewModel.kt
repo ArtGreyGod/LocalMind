@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.LocalMindApplication
@@ -23,6 +24,13 @@ import com.example.domain.engine.InferenceInput
 import com.example.domain.engine.LocalModelEntry
 import com.example.domain.engine.ModelLoadConfig
 import com.example.domain.engine.PreparedImage
+import com.example.domain.model.CompareSlotResult
+import com.example.domain.model.CompareSlotStatus
+import com.example.domain.model.ModelBenchmarkResult
+import com.example.domain.model.ModelCompareRunState
+import com.example.domain.model.ModelFitEstimator
+import com.example.domain.model.ModelTuningProfile
+import com.example.domain.model.SmmBenchmarkPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -118,6 +126,20 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
         .map { it.embeddingModelId }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    val modelProfiles: StateFlow<Map<String, ModelTuningProfile>> = preferencesRepository.settings
+        .map { it.modelProfiles }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val modelBenchmarks: StateFlow<Map<String, ModelBenchmarkResult>> = preferencesRepository.settings
+        .map { it.modelBenchmarks }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    private val _benchmarkingModelId = MutableStateFlow<String?>(null)
+    val benchmarkingModelId: StateFlow<String?> = _benchmarkingModelId.asStateFlow()
+
+    private val _compareState = MutableStateFlow(ModelCompareRunState())
+    val compareState: StateFlow<ModelCompareRunState> = _compareState.asStateFlow()
+
     private val _uiState = MutableStateFlow(LocalMindUiState())
     val uiState: StateFlow<LocalMindUiState> = _uiState.asStateFlow()
 
@@ -164,6 +186,8 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var generationJob: Job? = null
     private var summarizationJob: Job? = null
+    private var benchmarkJob: Job? = null
+    private var compareJob: Job? = null
     private var lastTurnImageAttachment: PreparedImage? = null
     private var attemptedStartupAutoload = false
     private var needsEngineResync = false
@@ -812,15 +836,50 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
                 engineCoordinator.unloadActiveModel()
                 preferencesRepository.saveLastLoadedModelId(null)
             }
+            preferencesRepository.deleteModelProfile(model.id)
+            preferencesRepository.deleteModelBenchmark(model.id)
             modelRepository.deleteModel(model.id)
             _uiState.update { it.copy(statusBanner = "Deleted ${model.displayName}") }
         }
     }
 
+    private fun resolveTuningForModel(model: LocalModelEntry): Pair<InferenceTuningConfig, Boolean> {
+        val current = _uiState.value.tuning
+        val savedProfile = modelProfiles.value[model.id]
+        return if (savedProfile != null) {
+            savedProfile.applyTo(current) to true
+        } else {
+            ModelFitEstimator.recommendTuningForModel(
+                model = model,
+                baseTuning = current,
+                memoryStats = _uiState.value.memoryStats
+            ) to false
+        }
+    }
+
+    private fun buildLoadConfig(model: LocalModelEntry, tuning: InferenceTuningConfig): ModelLoadConfig =
+        ModelLoadConfig(
+            modelId = model.id,
+            modelName = model.displayName,
+            modelPath = model.filePath,
+            mmprojPath = model.mmprojFilePath,
+            format = model.format,
+            preferredAccelerator = tuning.preferredAccelerator,
+            contextLength = tuning.contextLength,
+            threads = tuning.threads,
+            gpuLayers = tuning.gpuLayers,
+            systemPrompt = tuning.systemPrompt,
+            temperature = tuning.temperature,
+            topP = tuning.topP,
+            topK = tuning.topK,
+            enableThinking = tuning.enableThinking,
+            thinkingBudgetTokens = tuning.thinkingBudgetTokens
+        )
+
     fun requestLoadModel(model: LocalModelEntry, bypassPreflight: Boolean = false) {
-        val tuning = _uiState.value.tuning
+        val (effectiveTuning, appliedSavedProfile) = resolveTuningForModel(model)
         if (!bypassPreflight) {
-            val preflight = engineCoordinator.checkRamPreflight(model, tuning.contextLength)
+            val preflight = engineCoordinator.checkRamPreflight(model, effectiveTuning.contextLength)
             if (!preflight.canSafelyLoad) {
                 _uiState.update {
                     it.copy(pendingPreflightWarning = PendingPreflightWarning(model, preflight))
@@ -828,40 +887,30 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
                 return
             }
         }
-        _uiState.update { it.copy(pendingPreflightWarning = null) }
+        _uiState.update {
+            it.copy(
+                pendingPreflightWarning = null,
+                tuning = effectiveTuning
+            )
+        }
 
         viewModelScope.launch {
-            val config = ModelLoadConfig(
-                modelId = model.id,
-                modelName = model.displayName,
-                modelPath = model.filePath,
-                mmprojPath = model.mmprojFilePath,
-                format = model.format,
-                preferredAccelerator = tuning.preferredAccelerator,
-                contextLength = tuning.contextLength,
-                threads = tuning.threads,
-                gpuLayers = tuning.gpuLayers,
-                systemPrompt = tuning.systemPrompt,
-                temperature = tuning.temperature,
-                topP = tuning.topP,
-                topK = tuning.topK,
-                enableThinking = tuning.enableThinking,
-                thinkingBudgetTokens = tuning.thinkingBudgetTokens
-            )
-
+            val config = buildLoadConfig(model, effectiveTuning)
             val result = engineCoordinator.loadModel(model, config)
             result.onSuccess { info ->
                 preferencesRepository.saveLastLoadedModelId(model.id)
+                preferencesRepository.saveTuning(effectiveTuning)
                 _uiState.value.activeThreadId?.let { tid ->
                     chatHistoryRepository.updateThreadMetadata(tid, modelId = model.id, modelName = model.displayName)
                 }
                 if (_uiState.value.messages.any { !it.isOutsideContextWindow }) {
                     needsEngineResync = true
                 }
+                val profileSuffix = if (appliedSavedProfile) " • profile restored" else ""
                 val banner = if (info.fallbackReason != null) {
-                    "Loaded on ${info.activeAccelerator.label} (${info.fallbackReason})"
+                    "Loaded on ${info.activeAccelerator.label} (${info.fallbackReason})$profileSuffix"
                 } else {
-                    "Loaded ${info.modelName} on ${info.activeAccelerator.label} in ${info.loadDurationMs} ms"
+                    "Loaded ${info.modelName} on ${info.activeAccelerator.label} in ${info.loadDurationMs} ms$profileSuffix"
                 }
                 _uiState.update { it.copy(statusBanner = banner) }
             }.onFailure { err ->
@@ -871,6 +920,293 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
             }
             refreshMemoryStatsNow()
         }
+    }
+
+    // --- Smart Model Management: 1-Tap Benchmark & Sequential A/B Compare ---
+
+    fun runModelBenchmark(model: LocalModelEntry) {
+        if (_benchmarkingModelId.value != null || _compareState.value.isRunning) return
+        benchmarkJob?.cancel()
+        benchmarkJob = viewModelScope.launch {
+            _benchmarkingModelId.value = model.id
+            try {
+                engineCoordinator.cancelGeneration()
+                generationJob?.cancelAndJoin()
+
+                val (effectiveTuning, _) = resolveTuningForModel(model)
+                val needsLoad = activeModelEntry.value?.id != model.id ||
+                    engineState.value !is EngineLifecycleState.Ready
+
+                if (needsLoad) {
+                    val loadRes = engineCoordinator.loadModel(model, buildLoadConfig(model, effectiveTuning))
+                    if (loadRes.isFailure) {
+                        _uiState.update {
+                            it.copy(statusBanner = "Benchmark failed to load ${model.displayName}: ${loadRes.exceptionOrNull()?.message ?: "error"}")
+                        }
+                        return@launch
+                    }
+                    preferencesRepository.saveLastLoadedModelId(model.id)
+                    _uiState.update { it.copy(tuning = effectiveTuning) }
+                }
+
+                engineCoordinator.resetSession()
+                val startMs = SystemClock.elapsedRealtime()
+                var ttftMs = 0L
+                var prefillTps = 0.0
+                var decodeTps = 0.0
+                var tokenCount = 0
+                var accelLabel = effectiveTuning.preferredAccelerator.label
+                var backendLabel = model.format.label
+
+                val input = InferenceInput(
+                    prompt = SmmBenchmarkPrompts.STANDARD_PROMPT,
+                    maxTokens = SmmBenchmarkPrompts.STANDARD_MAX_TOKENS,
+                    enableThinking = false,
+                    systemPrompt = "You are a concise technical assistant."
+                )
+
+                engineCoordinator.generateStream(input).collect { event ->
+                    when (event) {
+                        is InferenceEvent.Started -> {
+                            accelLabel = event.activeAccelerator.label
+                            backendLabel = event.backendLabel
+                        }
+                        is InferenceEvent.PrefillCompleted -> {
+                            prefillTps = event.prefillTokensPerSec
+                        }
+                        is InferenceEvent.Token -> {
+                            if (ttftMs == 0L) {
+                                ttftMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+                            }
+                            tokenCount = event.decodeTokens
+                            decodeTps = event.currentDecodeTokPerSec
+                        }
+                        is InferenceEvent.Completed -> {
+                            prefillTps = event.telemetry.prefillTokensPerSec
+                            decodeTps = event.telemetry.decodeTokensPerSec
+                            tokenCount = event.telemetry.decodeTokens
+                            accelLabel = event.telemetry.activeAccelerator.label
+                            backendLabel = event.telemetry.backendLabel
+                        }
+                        is InferenceEvent.Error -> {
+                            throw IllegalStateException(event.message)
+                        }
+                    }
+                }
+
+                val stats = engineCoordinator.getMemoryStats()
+                val peakHeapMb = stats.nativeHeapAllocatedBytes / (1024L * 1024L)
+                val benchmark = ModelBenchmarkResult(
+                    modelId = model.id,
+                    modelName = model.displayName,
+                    ttftMs = ttftMs,
+                    prefillTokensPerSec = prefillTps.takeIf { it.isFinite() } ?: 0.0,
+                    decodeTokensPerSec = decodeTps.takeIf { it.isFinite() } ?: 0.0,
+                    generatedTokens = tokenCount,
+                    peakNativeHeapMb = peakHeapMb,
+                    acceleratorLabel = accelLabel,
+                    backendLabel = backendLabel,
+                    contextLength = effectiveTuning.contextLength,
+                    threads = effectiveTuning.threads,
+                    gpuLayers = effectiveTuning.gpuLayers
+                )
+                preferencesRepository.saveModelBenchmark(benchmark)
+                engineCoordinator.resetSession()
+                if (_uiState.value.messages.any { !it.isOutsideContextWindow }) {
+                    needsEngineResync = true
+                }
+                refreshMemoryStatsNow()
+                _uiState.update {
+                    it.copy(
+                        statusBanner = "${model.displayName}: ${"%.1f".format(benchmark.decodeTokensPerSec)} t/s • ${benchmark.ttftMs} ms TTFT ($accelLabel)"
+                    )
+                }
+            } catch (e: CancellationException) {
+                engineCoordinator.cancelGeneration()
+                throw e
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(statusBanner = "Benchmark error: ${t.message ?: "unknown failure"}")
+                }
+            } finally {
+                _benchmarkingModelId.value = null
+            }
+        }
+    }
+
+    fun cancelModelBenchmark() {
+        viewModelScope.launch {
+            engineCoordinator.cancelGeneration()
+            benchmarkJob?.cancelAndJoin()
+            _benchmarkingModelId.value = null
+        }
+    }
+
+    fun runModelCompare(modelA: LocalModelEntry, modelB: LocalModelEntry, rawPrompt: String) {
+        val prompt = rawPrompt.trim()
+        if (prompt.isEmpty() || _compareState.value.isRunning || _benchmarkingModelId.value != null) return
+        compareJob?.cancel()
+        compareJob = viewModelScope.launch {
+            _compareState.value = ModelCompareRunState(
+                isRunning = true,
+                activePhaseLabel = "Preparing ${modelA.displayName}...",
+                prompt = prompt,
+                modelAId = modelA.id,
+                modelBId = modelB.id,
+                resultA = CompareSlotResult(modelId = modelA.id, modelName = modelA.displayName, status = CompareSlotStatus.LOADING),
+                resultB = CompareSlotResult(modelId = modelB.id, modelName = modelB.displayName, status = CompareSlotStatus.IDLE)
+            )
+
+            try {
+                engineCoordinator.cancelGeneration()
+                generationJob?.cancelAndJoin()
+
+                // Run Model A first, then release buffers before loading Model B so RAM is never doubled
+                runCompareSlot(model = modelA, prompt = prompt, isSlotA = true)
+                engineCoordinator.unloadActiveModel()
+
+                _compareState.update {
+                    it.copy(
+                        activePhaseLabel = "Loading ${modelB.displayName}...",
+                        resultB = it.resultB?.copy(status = CompareSlotStatus.LOADING)
+                    )
+                }
+                runCompareSlot(model = modelB, prompt = prompt, isSlotA = false)
+                preferencesRepository.saveLastLoadedModelId(modelB.id)
+                if (_uiState.value.messages.any { !it.isOutsideContextWindow }) {
+                    needsEngineResync = true
+                }
+                refreshMemoryStatsNow()
+                _compareState.update { it.copy(isRunning = false, activePhaseLabel = null) }
+            } catch (e: CancellationException) {
+                engineCoordinator.cancelGeneration()
+                _compareState.update { it.copy(isRunning = false, activePhaseLabel = "Compare cancelled") }
+                throw e
+            } catch (t: Throwable) {
+                _compareState.update {
+                    it.copy(
+                        isRunning = false,
+                        activePhaseLabel = null,
+                        errorMessage = t.message ?: "Compare failed"
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun runCompareSlot(
+        model: LocalModelEntry,
+        prompt: String,
+        isSlotA: Boolean
+    ) {
+        fun updateSlot(transform: (CompareSlotResult) -> CompareSlotResult) {
+            _compareState.update { state ->
+                if (isSlotA) state.copy(resultA = state.resultA?.let(transform))
+                else state.copy(resultB = state.resultB?.let(transform))
+            }
+        }
+
+        val (tuning, _) = resolveTuningForModel(model)
+        val loadRes = engineCoordinator.loadModel(model, buildLoadConfig(model, tuning))
+        if (loadRes.isFailure) {
+            updateSlot {
+                it.copy(
+                    status = CompareSlotStatus.FAILED,
+                    errorMessage = loadRes.exceptionOrNull()?.message ?: "Failed to load model"
+                )
+            }
+            return
+        }
+
+        engineCoordinator.resetSession()
+        val startMs = SystemClock.elapsedRealtime()
+        val answerBuf = StringBuilder()
+        val thoughtBuf = StringBuilder()
+        var ttftMs = 0L
+
+        _compareState.update { it.copy(activePhaseLabel = "Streaming ${model.displayName}...") }
+        updateSlot { it.copy(status = CompareSlotStatus.STREAMING) }
+
+        val input = InferenceInput(
+            prompt = prompt,
+            maxTokens = tuning.maxTokens.coerceAtMost(512),
+            enableThinking = tuning.enableThinking,
+            thinkingBudgetTokens = tuning.thinkingBudgetTokens,
+            systemPrompt = tuning.systemPrompt
+        )
+
+        var lastUiPush = 0L
+        runCatching {
+            engineCoordinator.generateStream(input).collect { event ->
+                when (event) {
+                    is InferenceEvent.Started -> {
+                        updateSlot { it.copy(acceleratorLabel = event.activeAccelerator.label) }
+                    }
+                    is InferenceEvent.PrefillCompleted -> {
+                        updateSlot { it.copy(prefillTokPerSec = event.prefillTokensPerSec) }
+                    }
+                    is InferenceEvent.Token -> {
+                        if (ttftMs == 0L) {
+                            ttftMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+                        }
+                        if (event.isThought) thoughtBuf.append(event.text) else answerBuf.append(event.text)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastUiPush >= 50L) {
+                            lastUiPush = now
+                            updateSlot {
+                                it.copy(
+                                    answerText = answerBuf.toString(),
+                                    thinkingText = thoughtBuf.toString(),
+                                    ttftMs = ttftMs,
+                                    decodeTokPerSec = event.currentDecodeTokPerSec,
+                                    totalTokens = event.decodeTokens
+                                )
+                            }
+                        }
+                    }
+                    is InferenceEvent.Completed -> {
+                        updateSlot {
+                            it.copy(
+                                status = CompareSlotStatus.COMPLETED,
+                                answerText = answerBuf.toString().trim(),
+                                thinkingText = thoughtBuf.toString().trim(),
+                                ttftMs = ttftMs,
+                                prefillTokPerSec = event.telemetry.prefillTokensPerSec.takeIf { v -> v.isFinite() } ?: 0.0,
+                                decodeTokPerSec = event.telemetry.decodeTokensPerSec.takeIf { v -> v.isFinite() } ?: 0.0,
+                                totalTokens = event.telemetry.decodeTokens,
+                                acceleratorLabel = event.telemetry.activeAccelerator.label
+                            )
+                        }
+                    }
+                    is InferenceEvent.Error -> {
+                        throw IllegalStateException(event.message)
+                    }
+                }
+            }
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            updateSlot {
+                it.copy(
+                    status = CompareSlotStatus.FAILED,
+                    answerText = answerBuf.toString().trim(),
+                    thinkingText = thoughtBuf.toString().trim(),
+                    errorMessage = err.message ?: "Inference failed"
+                )
+            }
+        }
+    }
+
+    fun cancelModelCompare() {
+        viewModelScope.launch {
+            engineCoordinator.cancelGeneration()
+            compareJob?.cancelAndJoin()
+            _compareState.update { it.copy(isRunning = false, activePhaseLabel = null) }
+        }
+    }
+
+    fun clearModelCompare() {
+        if (_compareState.value.isRunning) return
+        _compareState.value = ModelCompareRunState()
     }
 
     fun dismissPreflightWarning() {
@@ -1685,9 +2021,33 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
             state.copy(tuning = next)
         }
         updated?.let { cfg ->
+            val activeId = activeModelEntry.value?.id
             viewModelScope.launch {
                 preferencesRepository.saveTuning(cfg)
+                if (activeId != null) {
+                    preferencesRepository.saveModelProfile(ModelTuningProfile.fromConfig(activeId, cfg))
+                }
             }
+        }
+    }
+
+    fun resetActiveModelProfile() {
+        val active = activeModelEntry.value ?: return
+        val currentSystemPrompt = _uiState.value.tuning.systemPrompt
+        val recommended = ModelFitEstimator.recommendTuningForModel(
+            model = active,
+            baseTuning = InferenceTuningConfig(systemPrompt = currentSystemPrompt),
+            memoryStats = _uiState.value.memoryStats
+        )
+        _uiState.update {
+            it.copy(
+                tuning = recommended,
+                statusBanner = "Reset tuning profile for ${active.displayName}"
+            )
+        }
+        viewModelScope.launch {
+            preferencesRepository.deleteModelProfile(active.id)
+            preferencesRepository.saveTuning(recommended)
         }
     }
 
@@ -1703,8 +2063,12 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         updated?.let { cfg ->
+            val activeId = activeModelEntry.value?.id
             viewModelScope.launch {
                 preferencesRepository.saveTuning(cfg)
+                if (activeId != null) {
+                    preferencesRepository.saveModelProfile(ModelTuningProfile.fromConfig(activeId, cfg))
+                }
             }
         }
     }

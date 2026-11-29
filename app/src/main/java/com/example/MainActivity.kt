@@ -76,6 +76,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.storage.AppThemeMode
 import com.example.ui.components.LocalMindIcons
 import com.example.ui.components.LocalMindLogoMark
+import com.example.ui.components.ModelCompareSheet
 import com.example.ui.components.TelemetryAndTuningSheet
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ModelManagerScreen
@@ -288,6 +289,10 @@ fun LocalMindRootScreen(
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
     val partialTranscript by viewModel.partialTranscript.collectAsStateWithLifecycle()
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
+    val modelProfiles by viewModel.modelProfiles.collectAsStateWithLifecycle()
+    val modelBenchmarks by viewModel.modelBenchmarks.collectAsStateWithLifecycle()
+    val benchmarkingModelId by viewModel.benchmarkingModelId.collectAsStateWithLifecycle()
+    val compareState by viewModel.compareState.collectAsStateWithLifecycle()
 
     val reducedMotion = rememberPrefersReducedMotion()
     val semantic = LocalSemanticColors.current
@@ -301,6 +306,7 @@ fun LocalMindRootScreen(
     val isVaultSelected = currentDest?.hasRoute<VaultRoute>() ?: false
 
     var showTelemetrySheet by rememberSaveable { mutableStateOf(false) }
+    var showCompareSheet by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(uiState.statusBanner) {
@@ -350,7 +356,21 @@ fun LocalMindRootScreen(
             appLockEnabled = viewModel.appLockEnabled.collectAsStateWithLifecycle().value,
             onSetAppLock = viewModel::setAppLock,
             nativeDiagnostics = uiState.nativeDiagnostics,
-            onRefreshDiagnostics = viewModel::loadNativeDiagnostics
+            onRefreshDiagnostics = viewModel::loadNativeDiagnostics,
+            activeModelName = activeModel?.displayName,
+            hasCustomModelProfile = activeModel?.id?.let { it in modelProfiles } == true,
+            onResetModelProfile = viewModel::resetActiveModelProfile
+        )
+    }
+
+    if (showCompareSheet) {
+        ModelCompareSheet(
+            models = registeredModels,
+            compareState = compareState,
+            onRunCompare = viewModel::runModelCompare,
+            onCancelCompare = viewModel::cancelModelCompare,
+            onClearCompare = viewModel::clearModelCompare,
+            onDismiss = { showCompareSheet = false }
         )
     }
 
@@ -642,7 +662,13 @@ fun LocalMindRootScreen(
                                 onDownloadHubFile = viewModel::downloadHubFile,
                                 onPauseHubDownload = viewModel::pauseHubDownload,
                                 onResumeHubDownload = viewModel::resumeHubDownload,
-                                onCancelHubDownload = viewModel::cancelHubDownload
+                                onCancelHubDownload = viewModel::cancelHubDownload,
+                                modelProfiles = modelProfiles,
+                                modelBenchmarks = modelBenchmarks,
+                                benchmarkingModelId = benchmarkingModelId,
+                                onRunBenchmark = viewModel::runModelBenchmark,
+                                onCancelBenchmark = viewModel::cancelModelBenchmark,
+                                onOpenCompareSheet = { showCompareSheet = true }
                             )
                         }
                     }
