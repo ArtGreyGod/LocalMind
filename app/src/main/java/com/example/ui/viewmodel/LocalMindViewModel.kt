@@ -1590,6 +1590,7 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
         val earlierMessages = msgs.dropLast(2)
 
         viewModelScope.launch {
+            generationJob?.cancelAndJoin()
             val threadId = _uiState.value.activeThreadId ?: return@launch
             val preservedImage = resolveAttachedImage(lastUser.imageUriString)
             lastTurnImageAttachment = preservedImage
@@ -1646,6 +1647,7 @@ class LocalMindViewModel(application: Application) : AndroidViewModel(applicatio
         val earlierMessages = msgs.take(lastUserIdx)
 
         viewModelScope.launch {
+            generationJob?.cancelAndJoin()
             val threadId = _uiState.value.activeThreadId ?: return@launch
             val preservedImage = resolveAttachedImage(targetUser.imageUriString)
             lastTurnImageAttachment = preservedImage

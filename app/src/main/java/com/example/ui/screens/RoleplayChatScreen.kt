@@ -446,7 +446,7 @@ fun RoleplayChatScreen(
                         .fillMaxWidth()
                         .animateItem(
                             fadeInSpec = if (reducedMotion) null else tween(MotionTokens.DurationStandardMs),
-                            fadeOutSpec = if (reducedMotion) null else tween(MotionTokens.DurationQuickMs),
+                            fadeOutSpec = null,
                             placementSpec = if (reducedMotion || msg.isStreaming) null else MotionTokens.listItemSpring<IntOffset>()
                         )
                         .alpha(if (msg.isOutsideContextWindow) 0.55f else 1f)

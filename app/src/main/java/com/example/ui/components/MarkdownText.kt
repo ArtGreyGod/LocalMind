@@ -54,6 +54,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.model.LatexMathParser
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NewsreaderFontFamily
 import com.example.ui.theme.pressScale
@@ -63,6 +64,7 @@ internal sealed interface MarkdownBlock {
     data class Heading(val level: Int, val text: String) : MarkdownBlock
     data class Paragraph(val text: String) : MarkdownBlock
     data class CodeBlock(val language: String, val code: String, val isClosed: Boolean) : MarkdownBlock
+    data class MathBlock(val latex: String, val isClosed: Boolean) : MarkdownBlock
     data class Blockquote(val lines: List<String>) : MarkdownBlock
     data class BulletList(val items: List<String>) : MarkdownBlock
     data class OrderedList(val items: List<Pair<Int, String>>) : MarkdownBlock
@@ -112,6 +114,51 @@ internal object MarkdownParser {
                     MarkdownBlock.CodeBlock(
                         language = lang,
                         code = codeLines.joinToString("\n"),
+                        isClosed = closed
+                    )
+                )
+                continue
+            }
+
+            // Display math block ($$...$$ or \[...\]), streaming-safe even if unclosed
+            if (trimmed.startsWith("$$") || trimmed.startsWith("\\[")) {
+                val isDollarFence = trimmed.startsWith("$$")
+                val openFence = if (isDollarFence) "$$" else "\\["
+                val closeFence = if (isDollarFence) "$$" else "\\]"
+                val afterOpen = trimmed.removePrefix(openFence)
+
+                // Single-line display math: $$ ... $$ or \[ ... \]
+                val singleLineCloseIdx = afterOpen.indexOf(closeFence)
+                if (singleLineCloseIdx >= 0 && afterOpen.substring(singleLineCloseIdx + closeFence.length).isBlank()) {
+                    val expr = afterOpen.substring(0, singleLineCloseIdx).trim()
+                    blocks.add(MarkdownBlock.MathBlock(latex = expr, isClosed = true))
+                    i++
+                    continue
+                }
+
+                // Multi-line display math
+                val mathLines = mutableListOf<String>()
+                if (afterOpen.isNotBlank()) {
+                    mathLines.add(afterOpen.trim())
+                }
+                var closed = false
+                i++
+                while (i < lines.size) {
+                    val curTrim = lines[i].trim()
+                    val closePos = curTrim.indexOf(closeFence)
+                    if (closePos >= 0) {
+                        val beforeClose = curTrim.substring(0, closePos).trim()
+                        if (beforeClose.isNotEmpty()) mathLines.add(beforeClose)
+                        closed = true
+                        i++
+                        break
+                    }
+                    mathLines.add(lines[i])
+                    i++
+                }
+                blocks.add(
+                    MarkdownBlock.MathBlock(
+                        latex = mathLines.joinToString("\n").trim(),
                         isClosed = closed
                     )
                 )
@@ -196,6 +243,8 @@ internal object MarkdownParser {
                 if (curTrimmed.isEmpty() ||
                     curTrimmed.startsWith("```") ||
                     curTrimmed.startsWith("~~~") ||
+                    curTrimmed.startsWith("$$") ||
+                    curTrimmed.startsWith("\\[") ||
                     curTrimmed.startsWith(">") ||
                     hrRegex.matches(curTrimmed) ||
                     headingRegex.matches(curTrimmed) ||
@@ -345,6 +394,15 @@ private fun MarkdownBlocksColumn(
                             rawCodeToCopy = block.code,
                             containerColor = codeContainerColor,
                             accentColor = accentColor
+                        )
+                    }
+
+                    is MarkdownBlock.MathBlock -> {
+                        MarkdownMathBlock(
+                            latex = block.latex,
+                            color = color,
+                            containerColor = codeContainerColor,
+                            isStreamingCursor = appendCursor && !block.isClosed
                         )
                     }
 
@@ -645,7 +703,8 @@ private fun MarkdownTable(
 }
 
 /**
- * Parses inline markdown syntax (`code`, ***bold italic***, **bold**, *italic*, ~~strike~~, [label](url)).
+ * Parses inline markdown syntax including LaTeX math (`$...$`, `\(...\)`, inline `$$...$$`),
+ * `code`, ***bold italic***, **bold**, *italic*, ~~strike~~, and [label](url).
  */
 internal fun buildInlineMarkdown(
     text: String,
@@ -658,14 +717,24 @@ internal fun buildInlineMarkdown(
     while (i < len) {
         val ch = text[i]
 
-        // Escaped character
-        if (ch == '\\' && i + 1 < len) {
+        // Inline LaTeX math: \(...\)
+        if (ch == '\\' && i + 1 < len && text[i + 1] == '(') {
+            val end = LatexMathParser.findInlineParenMathEnd(text, i)
+            if (end > i + 2) {
+                appendInlineLatexMath(text.substring(i + 2, end))
+                i = end + 2
+                continue
+            }
+        }
+
+        // CommonMark backslash escape: only ASCII punctuation is escapable (preserves \sin, \frac, etc.)
+        if (ch == '\\' && i + 1 < len && isCommonMarkEscapable(text[i + 1])) {
             append(text[i + 1])
             i += 2
             continue
         }
 
-        // Inline code: `...`
+        // Inline code: `...` (takes precedence over $ math delimiters inside code)
         if (ch == '`') {
             val end = text.indexOf('`', i + 1)
             if (end > i + 1) {
@@ -679,6 +748,26 @@ internal fun buildInlineMarkdown(
                 ) {
                     append(" $codeText ")
                 }
+                i = end + 1
+                continue
+            }
+        }
+
+        // Inline $$...$$ appearing mid-sentence
+        if (text.startsWith("$$", i)) {
+            val end = text.indexOf("$$", i + 2)
+            if (end > i + 2) {
+                appendInlineLatexMath(text.substring(i + 2, end))
+                i = end + 2
+                continue
+            }
+        }
+
+        // Inline LaTeX math: $...$ (currency-safe)
+        if (ch == '$') {
+            val end = LatexMathParser.findInlineDollarMathEnd(text, i)
+            if (end > i + 1) {
+                appendInlineLatexMath(text.substring(i + 1, end))
                 i = end + 1
                 continue
             }
@@ -770,3 +859,6 @@ internal fun buildInlineMarkdown(
         i++
     }
 }
+
+private fun isCommonMarkEscapable(ch: Char): Boolean = ch in "!\"#\$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+

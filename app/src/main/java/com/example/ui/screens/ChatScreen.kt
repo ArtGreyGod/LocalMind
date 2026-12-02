@@ -479,24 +479,6 @@ fun ChatScreen(
                             val prevMsg = if (index > 0) uiState.messages[index - 1] else null
                             val showTrimBoundary = prevMsg?.isOutsideContextWindow == true && !msg.isOutsideContextWindow
 
-                            if (showTrimBoundary) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp)
-                                    Text(
-                                        text = "ACTIVE CONTEXT WINDOW",
-                                        style = LocalMindTypography.sectionEyebrow,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp)
-                                }
-                            }
-
                             val isLastMessage = index == uiState.messages.lastIndex
                             val canRegenerate = isReady && !isGenerating && isLastMessage &&
                                 msg.role == ChatRole.ASSISTANT && index > 0 &&
@@ -504,18 +486,7 @@ fun ChatScreen(
                             val canEditPrompt = isReady && !isGenerating &&
                                 msg.role == ChatRole.USER && index == lastUserIndex
 
-                            EditorialChatItem(
-                                message = msg,
-                                canRegenerate = canRegenerate,
-                                canEditPrompt = canEditPrompt,
-                                isSpeakingThis = speakingMessageId == msg.id,
-                                onCopyMessage = copyMessageStable,
-                                onToggleReadAloud = onToggleReadAloud,
-                                onSelectBranch = onSelectBranch,
-                                onInspectCitation = inspectCitationStable,
-                                onRegenerate = onRegenerateLastResponse,
-                                onEditPrompt = editPromptStable,
-                                onDeleteMessage = onDeleteMessage,
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .animateItem(
@@ -523,11 +494,45 @@ fun ChatScreen(
                                             MotionTokens.DurationStandardMs,
                                             easing = MotionTokens.EaseOutStrong
                                         ),
-                                        fadeOutSpec = if (reducedMotion) null else tween(MotionTokens.DurationQuickMs),
+                                        fadeOutSpec = null,
                                         placementSpec = if (reducedMotion || msg.isStreaming) null else MotionTokens.listItemSpring<IntOffset>()
                                     )
-                                    .alpha(if (msg.isOutsideContextWindow) 0.55f else 1f)
-                            )
+                            ) {
+                                if (showTrimBoundary) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp)
+                                        Text(
+                                            text = "ACTIVE CONTEXT WINDOW",
+                                            style = LocalMindTypography.sectionEyebrow,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp)
+                                    }
+                                }
+
+                                EditorialChatItem(
+                                    message = msg,
+                                    canRegenerate = canRegenerate,
+                                    canEditPrompt = canEditPrompt,
+                                    isSpeakingThis = speakingMessageId == msg.id,
+                                    onCopyMessage = copyMessageStable,
+                                    onToggleReadAloud = onToggleReadAloud,
+                                    onSelectBranch = onSelectBranch,
+                                    onInspectCitation = inspectCitationStable,
+                                    onRegenerate = onRegenerateLastResponse,
+                                    onEditPrompt = editPromptStable,
+                                    onDeleteMessage = onDeleteMessage,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .alpha(if (msg.isOutsideContextWindow) 0.55f else 1f)
+                                )
+                            }
                         }
 
                         item(key = "bottom_anchor", contentType = "anchor") {
